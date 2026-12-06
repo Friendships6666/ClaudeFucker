@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="assets/开心的达里奥.jpg" alt="开心的达里奥" width="320" />
+  <br />
+  <sub>开心的达里奥</sub>
+</p>
+
 # ClaudeFucker
 
 面向 Arch / CachyOS 等 Linux 宿主的 **C++20 Debian 12 (Bookworm) 无头虚拟机管理器**，基于 QEMU/KVM 与 libvirt。无桌面环境、无宿主机目录共享、无 guest agent，支持完全离线运行，或通过单一双栈 WireGuard 出口联网，用于将客体内的开发/AI 工具与物理宿主机严格隔离。
