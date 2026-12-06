@@ -1,19 +1,35 @@
 # ClaudeFucker
 
-C++20 Debian 12 Bookworm VM manager for CachyOS/Linux. Uses QEMU/KVM, libvirt and a trusted Debian cloud image. No desktop, host directory mounts, or guest agent. The VM can run offline or use one fixed WireGuard peer for both IP families.
+面向 Arch / CachyOS 等 Linux 宿主的 **C++20 Debian 12 (Bookworm) 无头虚拟机管理器**，基于 QEMU/KVM 与 libvirt。无桌面环境、无宿主机目录共享、无 guest agent，支持完全离线运行，或通过单一双栈 WireGuard 出口联网，用于将客体内的开发/AI 工具与物理宿主机严格隔离。
 
-## Build and boot
+## 核心特性
+
+- **物理机信息隔离**：无 `virtiofs`/9p 宿主目录挂载、无剪贴板/USB 透传、无宿主机网卡或磁盘序列号暴露，仅提供串口控制台（`ttyS0`）与独立 FAT32 交换盘 `/exchange`。
+- **虚拟化特征抑制**：强制启用 KVM 隐藏（`kvm=off`）、清除 CPU `hypervisor` 标志位、关闭 `vmport` 与 `ps2`（`i8042`），禁用虚拟显卡、内存气球和 USB 控制器，并完整填充 SMBIOS Type 0/1/2/3 字段（避免暴露默认的 `SeaBIOS`、`pc-q35-*` 和 `QEMU` 标识）。
+- **单一网络出口隔离**：在线模式通过宿主网桥 `cf12br` 连接独立网络命名空间 `cf12gw`，所有流量强制经由单一 WireGuard 接口 `cf12exit` 出网，并由 `nftables` 屏蔽私网、ULA 与链路本地地址；支持 `--offline` 完全断网启动。
+- **快照、基线与分支**：支持独立（无 backing file）快照、`净室` 基线指针、`fork` 克隆与基于 `mv --exchange` 的原子 `rollback`。
+
+## 构建与运行
+
+### 1. 安装依赖并启动 libvirt
 
 ```sh
 sudo pacman -S --needed gcc cmake pkgconf libvirt libxml2 qemu-desktop cdrtools openssl acl dosfstools mtools
 sudo systemctl start virtqemud.socket
+```
+
+### 2. 编译与基础测试
+
+```sh
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 sudo ./build/claudefucker doctor
 ```
 
-Verify the trusted [Debian Bookworm generic image](https://cloud.debian.org/images/cloud/bookworm/latest/) against Debian's `SHA512SUMS` before use. `prepare-image.sh` makes a standalone 32 GiB sparse system disk, a 1 GiB FAT32 exchange disk, a per-instance `identity.uuid`, and a read-only cloud-init seed. Keep the seed private: it contains password hashes. Do not supply untrusted host disk images. For instances created with the old script, build a fresh instance rather than mixing the old seed with the new MAC and account policies.
+### 3. 准备镜像并启动
+
+使用前请先校验官方 [Debian Bookworm generic 云镜像](https://cloud.debian.org/images/cloud/bookworm/latest/) 的 `SHA512SUMS`。`prepare-image.sh` 会生成独立的 32 GiB 稀疏系统盘 `debian.qcow2`、1 GiB FAT32 交换盘 `exchange.raw`、实例标识 `identity.uuid` 以及只读 cloud-init 种子盘 `seed.iso`（含密码哈希，请妥善保管）。
 
 ```sh
 ./prepare-image.sh images/debian-12-generic-amd64.qcow2 images/local
@@ -24,28 +40,24 @@ sudo ./build/claudefucker console
 sudo ./build/claudefucker stop
 ```
 
-Use `qemu64` (the default) if the host cannot run `Haswell-noTSX`. The latter exposes a named baseline with AVX2 on compatible hosts. The CLI supports 1 to 128 vCPUs, configured as one virtual socket with one thread per core. Pick a count that leaves enough CPU and memory for the host. These settings do not guarantee workload performance.
+- 默认 CPU 基线为 `qemu64`；若宿主机支持 AVX2，可选 `--cpu-model Haswell-noTSX`。支持 1–128 个 vCPU（单插槽单线程多核拓扑）。
+- libvirt/QEMU 需要对实例所在父目录拥有遍历权限，建议仅对 `libvirt-qemu` 添加最小执行权限：`setfacl -m u:libvirt-qemu:--x DIRECTORY`（不要将家目录设为全局可读）。
+- 域为瞬态（transient）且不会自启动；`stop` 发送 ACPI 关机信号，`destroy` 强制断电但不会删除磁盘。
 
-Libvirt/QEMU needs traverse access on private parent directories and access to the selected images. On CachyOS use a traverse-only ACL for `libvirt-qemu` on the necessary parents (`setfacl -m u:libvirt-qemu:--x DIRECTORY`); do not make your home world-readable. Run privileged commands only from a trusted checkout. The domain is transient and does not autostart. `destroy` forcibly powers it off; it does not delete its disks.
+## 账户与文件交换
 
-## Accounts and Exchange
-
-The default account is `dev`, with no sudo. Pass `--with-admin` at image creation to add a separate `vmadmin` account with a different password and sudo access. Direct root password login stays locked in both modes. The administrator can take control of the entire guest; do not give out this credential to users who must remain unprivileged. Compiling and running C++/Rust or regular CUDA workloads does not require root once the system dependencies, GPU drivers and device permissions are in place. Use `vmadmin` for system installation and driver maintenance; log out of its session before handing over the serial console.
-
-Press Enter in `console` if there is no login prompt. Use `exit` to log out, then `Ctrl+]` to detach without powering off the VM. The serial console is shared. It does not expose SSH or remote desktop. Do not grant general host libvirt access just to share a guest login.
-
-`--exchange` attaches a single raw image to the guest. `/exchange` is mounted with `nosuid,nodev,noexec` and developer-only access (guest root can still access it). Keep source and executable build artifacts on the guest system disk. The startup seed is a separate read-only provisioning medium, not a file exchange channel. On the host, use `mtools` as your regular user only when `claudefucker status` reports `stopped`; do not mount a guest-written filesystem in the host kernel or edit the image while the VM is running. For example:
+- 默认仅创建无 `sudo` 权限的 `dev` 账户；初始化时传入 `--with-admin` 可额外创建带 `sudo` 权限的 `vmadmin` 账户。两种模式下 `root` 密码登录均被锁定，且屏蔽 `ssh` 服务。
+- 进入 `console` 后若未出现登录提示可按回车；退出登录输入 `exit`，按 `Ctrl+]` 脱离串口控制台（不会关闭虚拟机）。
+- `--exchange` 挂载为客体的 `/exchange`（`nosuid,nodev,noexec`，仅 `dev` 可读写）。请仅在 `claudefucker status` 为 `stopped` 时在宿主机通过 `mtools` 读写交换盘，切勿在虚拟机运行期间并发修改或直接挂载到宿主机内核：
 
 ```sh
 mcopy -i images/local/exchange.raw ./input.txt ::input.txt
 mcopy -i images/local/exchange.raw ::output.txt ./output.txt
 ```
 
-Consider files produced by the guest untrusted. `noexec` prevents direct execution on that mount but does not prevent interpreting a copied or readable script. The exchange volume is the only host-shared data disk; it is not data-loss prevention for content sent over the serial console, Web service or enabled network.
+## 单一网络出口（WireGuard）
 
-## Single Network Exit
-
-Networking is enabled by default. New images configure the guest's only virtio NIC (`cf0`); no guest-side setup or manual `network.sh up` is needed. Before the first online launch, install `nftables`, `wireguard-tools`, `iproute2` and `jq`; for optional Web access add `socat`. Set up the host's WireGuard exit once:
+默认以联网模式启动（客体固定使用唯一 virtio 网卡 `cf0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
 
 ```sh
 sudo install -d -o root -g root -m 0700 /etc/claudefucker
@@ -54,28 +66,23 @@ sudoedit /etc/claudefucker/exit.params
 sudo chmod 0600 /etc/claudefucker/exit.params
 ```
 
-`exit.conf` is a native `wg setconf` file with exactly one peer, its endpoint, and `AllowedIPs = 0.0.0.0/0, ::/0`. `exit.params` contains one line: `IPV4/CIDR IPV6/CIDR WEB_PORT` (for example, `10.20.30.2/32 fdc1:30::2/128 8080`). Use the addresses provisioned by your actual gateway, which must route both families to the Internet. Keep keys outside source control. For an alternate administrator-controlled directory, use `start --wg-dir ABSOLUTE_DIRECTORY`.
+- `exit.conf` 为原生 `wg setconf` 配置文件，仅允许配置一个 Peer 且 `AllowedIPs = 0.0.0.0/0, ::/0`。
+- `exit.params` 为单行配置：`IPV4/CIDR IPV6/CIDR WEB_PORT`（例如 `10.20.30.2/32 fdc1:30::2/128 8080`）。可通过 `start --wg-dir ABSOLUTE_DIRECTORY` 指定其他目录。
+- 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机及 Web 桥接，再执行 `sudo ./network.sh down`。
+- 如需暴露客体内 `172.30.242.2:8080` 的 Web 服务到宿主机 Unix socket，可执行 `sudo ./network.sh web /absolute/private/path/web.sock`。
 
-Use the regular `start` command above for each launch. It creates or verifies the isolated exit before attaching the NIC. Without valid configuration it refuses to start; if the peer stops responding after launch, traffic fails without a direct fallback. `start --offline` attaches no NIC and does not need WireGuard settings. Images provisioned by the previous offline default lack the `cf0` configuration; use a freshly provisioned image for automatic networking. When replacing the old manual network, stop the VM and any Web bridge, then run `sudo ./network.sh down` once before using automatic networking. If verification of an existing automatic exit fails, stop the VM and Web bridge, tear down the exit with the same command, and retry `start`.
+## 硬件档案
 
-The host namespace exposes no Wi-Fi radio or physical LAN NIC to the guest. The VM has one virtio link on an isolated bridge. Its traffic must pass MAC and IP source filters and the gateway policy before entering the single WireGuard interface, even if a guest administrator runs a userspace network stack. RFC1918, IPv6 ULA, link-local and other non-public destinations are not forwarded. The remote gateway must block its own LAN, including any globally routable LAN addresses. Traffic allowed to arbitrary public addresses can still use another application proxy over the designated tunnel. Only the encrypted outer WireGuard traffic uses host routing; the peer can see that transport's source IP. A working remote peer is required to verify what public websites see. Local tests do not prove anonymity or isolate traffic timing.
-
-For Web ingress, bind the guest service to `172.30.242.2:8080`. Run `sudo ./network.sh web /absolute/private/path/web.sock` and test with `sudo curl --unix-socket /absolute/private/path/web.sock http://localhost/`. Use a trusted reverse proxy with scoped socket access, authentication and TLS for external users. Use a remote ingress endpoint if visitors must not see the host IP. Stop the VM and Web bridge before `sudo ./network.sh down`.
-
-## Hardware Profiles
-
-Edit a file in `profiles/` or create another using `manufacturer`, `product`, and `cpu_model` (one `key=value` per line). To make it the instance's persistent choice, place it at `INSTANCE/hardware.conf` while the VM is stopped. `--hardware-profile FILE` overrides it for a launch or an `xml` preview. A conflicting `--cpu-model` is rejected. Supported CPU baselines are `qemu64` and `Haswell-noTSX`; the latter requires a compatible host.
+可在 `profiles/` 中参考或新建档案（每行 `key=value`，包含 `manufacturer`、`product`、`cpu_model`），放入 `INSTANCE/hardware.conf` 即作为该实例的持久配置，或通过 `--hardware-profile FILE` 临时指定：
 
 ```sh
 cp profiles/optiplex-9020.conf images/local/hardware.conf
 ./build/claudefucker xml --disk images/local/debian.qcow2 --hardware-profile profiles/generic.conf
 ```
 
-The OptiPlex example uses public product metadata, not a real unit's serial number or the host's identifiers. It does not reproduce the physical PCI devices, firmware, or timing and cannot make virtualization undetectable.
+## 快照、分支与回滚
 
-## Snapshots, Fork and Rollback
-
-New instances start with a `净室` baseline pointing at the `initial` snapshot made before the first boot. To advance it, stop the VM after updating it, save a named snapshot, and promote that snapshot. Earlier snapshots remain available.
+实例初始化时会自动创建 `initial` 快照并将 `净室` 基线指向它。变更操作需在虚拟机停止后以管理员权限执行：
 
 ```sh
 ./build/claudefucker snapshots images/local
@@ -85,31 +92,17 @@ sudo ./build/claudefucker fork images/local 净室 images/experiment
 sudo ./build/claudefucker rollback images/local initial --yes
 ```
 
-Snapshots contain the system disk, exchange disk, provisioner seed, instance IDs and any instance-local `hardware.conf`. They omit RAM, runtime flags, the external `--hardware-profile` override and network state. Mutation commands require host administration and a stopped VM. Do not modify the exchange image concurrently. Rollback requires GNU `mv --exchange` on a filesystem supporting atomic directory exchange; it saves the old state as a `recovery-*` snapshot. Use `jq` for image validation and keep the private sibling `INSTANCE.snapshots` directory separate from the live instance.
+- **注意**：`fork` 仅会为新实例生成新的 `domain.uuid`，但会保留原磁盘内容（包括已启动实例的 `/etc/machine-id`）、MAC 地址与磁盘序列号。若需要完全独立不可关联的新环境，请使用 `prepare-image.sh` 重新制作实例并搭配独立的 WireGuard 出口。
 
-A fork is a separate disk copy with a fresh domain/DMI UUID. It preserves the guest's provisioned MAC, disk serials, files and credentials to keep existing networking and mounts working. It is not a fresh privacy identity. The launcher runs one instance at a time. A fork has its own snapshot history; use `snapshot` then `baseline` to establish its `净室`.
+## 身份边界与 GPU 直通
 
-## Identity and GPU
+- **非直通模式**：客体无法看到宿主机物理硬盘、网卡 MAC、GPU 或宿主目录，且已隐藏 KVM CPUID 与 `hypervisor` 标志位；但 Q35/PCIe/ACPI、virtio 设备以及实际执行时序仍客观存在，隐藏虚拟化标识并不等同于绝对无法检测虚拟化。
+- **GPU 直通**：先运行 `sudo ./build/claudefucker doctor` 查看设备与 IOMMU 组，将完整 IOMMU 组内预绑定至 `vfio-pci` 的 NVIDIA 设备通过 `--pci DDDD:BB:SS.F` 传入（程序不会主动解绑宿主机正在使用的显示驱动）。注意直通物理 GPU 会直接向客体暴露真实 GPU 型号与硬件标识。客体内可通过 `nvcc -O2 cuda-smoke.cu -o cuda-smoke && ./cuda-smoke` 验证 CUDA。
 
-### What the guest can see without PCI passthrough
+## 本地集成测试
 
-See [VM Fingerprint Inventory](VM-FINGERPRINTS.md) for the cumulative list of suppressed signals, removed devices, and signals that remain visible. This policy is mandatory: there is no launch flag or hardware-profile override. Host-side KVM acceleration remains enabled. Existing running guests need a full stop and a new manager launch to pick up the policy.
+在没有 `claudefucker` 域运行的情况下，可执行完整端到端测试（启动临时 Debian 客体并校验串口、隔离网络与双栈 WireGuard 策略）：
 
-Detecting virtualization is not the same as identifying the physical host. Even the unprivileged `dev` account can observe many of the following signals:
-
-| Signal | Where it comes from | Configuration and trade-offs |
-| --- | --- | --- |
-| CPU model, CPUID flags, topology, RAM | The named virtual CPU and configured memory and vCPU count, not host CPU passthrough. Host CPU capabilities and the KVM stack still affect what can run and how it behaves. | Choose `qemu64` or `Haswell-noTSX` and size CPU/RAM for the workload. A narrower CPU baseline limits usable instructions; it does not equalize timing or mitigation behavior. |
-| PCI/PCIe, firmware and ACPI | QEMU's Q35 machine, emulated chipset, firmware and ACPI tables, not the host PCI inventory, firmware or ACPI tables. The installed stack may influence the signatures: the audit host resolved `q35` to `pc-q35-11.1`. Guest observations can hint at the stack or machine revision, but the host-side QEMU/libvirt version is not handed to the guest as a field. | No machine-version override in this launcher. Pinning a supported machine revision for reproducibility would require boot and upgrade testing; it would not make Q35 a physical machine. |
-| DMI manufacturer/product, UUID and serial | The profile supplies the public manufacturer/product strings. Instance data supplies the domain/DMI UUID and synthetic serial; other DMI fields may still identify virtual firmware. Guest access to individual fields depends on permissions. | Switch profiles while stopped. Do not copy a physical system's identifiers. Values persist across reboot; see the fork policy above for identifiers that a clone retains. |
-| Virtual disks, serial console and optional NIC | Virtio system/exchange disks and their virtual serials; emulated SATA seed CD-ROM and ISA serial; one virtio NIC with a locally administered instance MAC when online. The guest does not get the host's storage devices, physical NIC/MAC or GPU through these interfaces. | Keep the serial console for access and virtio for performance. Offline guests have no virtual NIC. Seed and exchange content can still convey whatever a provisioner or user puts there. |
-| Time and performance | Guest RTC initialized from host time using UTC in the audited QEMU invocation. Guest workloads can measure CPU, scheduler and I/O effects; these are indirect signals, not hardware serial numbers. | No RTC or time-source override. Suppressing KVM identification is not a substitute for controlling timing side channels. |
-| Online endpoint and application data | A destination can observe the WireGuard exit address, request content and traffic timing; the WireGuard peer can see the tunnel transport source IP. The Debian hostname and app state are guest-side and can be disclosed by applications. | Use `--offline` when networking is not needed. Online isolation controls routing, not what applications disclose; a public exit and application fingerprints are not covered by the local test. |
-
-The no-passthrough integration test verifies active KVM acceleration from the host and checks what `dev` can see in Debian (`/proc/cpuinfo`, PCI/ACPI and DMI sysfs, virtio and clocksource). The XML and `virsh -c qemu:///system domxml-to-native qemu-argv FILE.xml` describe the virtual platform from the host side; they are not themselves guest-visible.
-
-For GPU, run `doctor` and add `--pci DDDD:BB:SS.F` for every supported NVIDIA function in the complete IOMMU group. Functions must already be bound to `vfio-pci`; the project never detaches a host display driver. Check boot VGA and connected DRM outputs; verify an independent console before changing GPU ownership. In the guest, install the appropriate driver and toolkit, and verify `nvidia-smi` plus `nvcc -O2 cuda-smoke.cu -o cuda-smoke && ./cuda-smoke` from the regular developer account. Run it again after a shutdown and restart. Hardware passthrough may expose the actual GPU identity and has not been verified on the host's display GPU.
-
-## Local Integration Test
-
-With no `claudefucker` domain running, run `sudo bash test-integration.sh`. It boots disposable Debian guests and uses a local dual-stack WireGuard peer. It does not use a public gateway or touch GPU bindings.
+```sh
+sudo bash test-integration.sh
+```
