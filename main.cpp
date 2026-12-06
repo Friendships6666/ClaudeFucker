@@ -253,6 +253,7 @@ std::string xml(const Config& c) {
     auto hypervisor = elem(cpu, "feature");
     attr(hypervisor, "policy", "disable");
     attr(hypervisor, "name", "hypervisor");
+    attr(elem(root, "clock"), "offset", "utc");
     elem(root, "on_reboot", "restart");
     elem(root, "on_crash", "destroy");
     auto dev = elem(root, "devices");

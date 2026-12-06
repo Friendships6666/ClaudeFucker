@@ -37,6 +37,7 @@ for fixture in offline online alternate; do check_kvm_policy "$fixture"; done
 [[ $(get offline 'string(/domain/cpu/topology/@cores)') == 12 ]]
 [[ $(get alternate 'string(/domain/cpu/model)') == Haswell-noTSX ]]
 [[ $(get offline 'string(/domain/@type)') == kvm ]]
+[[ $(get offline 'string(/domain/clock/@offset)') == utc ]]
 [[ $(get offline 'string(/domain/os/type/@machine)') == q35 ]]
 [[ $(get offline 'string(/domain/cpu/@mode)') == custom ]]
 [[ $(get offline 'string(/domain/cpu/model/@fallback)') == forbid ]]

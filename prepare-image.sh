@@ -54,7 +54,7 @@ serial=${uuid:0:22}
 serial=${serial//-/}
 printf 'instance-id: %s\nlocal-hostname: bookworm\ndsmode: local\n' "$uuid" > "$work/meta-data"
 {
-  printf '%s\n' '#cloud-config' 'disable_root: true' 'ssh_pwauth: false' 'users:' \
+  printf '%s\n' '#cloud-config' 'timezone: Etc/UTC' 'locale: en_US.UTF-8' 'disable_root: true' 'ssh_pwauth: false' 'users:' \
     '  - name: dev' '    groups: [video, render]' '    sudo: false' '    shell: /bin/bash' \
     '    lock_passwd: false' "    passwd: '$dev_hash'"
   if $admin; then
@@ -69,6 +69,10 @@ printf 'instance-id: %s\nlocal-hostname: bookworm\ndsmode: local\n' "$uuid" > "$
     '  - [systemctl, set-default, multi-user.target]' \
     '  - [systemctl, enable, --now, serial-getty@ttyS0.service]' \
     '  - [systemctl, mask, --now, ssh.service, ssh.socket]' \
+    '  - |' \
+    '    ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime' \
+    "    printf 'Etc/UTC\\n' > /etc/timezone" \
+    "    printf 'LANG=en_US.UTF-8\\nLC_ALL=en_US.UTF-8\\nTZ=UTC\\n' >> /etc/environment" \
     '  - |' \
     '    install -d -m 0755 /exchange' \
     "    printf '/dev/disk/by-id/virtio-E$serial /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
