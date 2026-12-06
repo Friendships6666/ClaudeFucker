@@ -3,4 +3,5 @@
 /.verify-*/
 /exit.conf
 *.md
+!README.md
 *.log
