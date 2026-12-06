@@ -1,0 +1,6 @@
+/build*/
+/images/
+/.verify-*/
+/exit.conf
+*.md
+*.log

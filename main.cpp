@@ -1,0 +1,426 @@
+#include <libvirt/libvirt.h>
+#include <libvirt/virterror.h>
+#include <libxml/tree.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <charconv>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <regex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace {
+constexpr auto name = "claudefucker";
+constexpr auto uri = "qemu:///system";
+constexpr auto devices = "/sys/bus/pci/devices";
+
+void require(bool condition, std::string message) {
+    if (!condition) throw std::runtime_error(std::move(message));
+}
+void virt_check(bool condition, const char* action) {
+    if (condition) return;
+    auto* error = virGetLastError();
+    throw std::runtime_error(std::string(action) + ": " + (error && error->message ? error->message : "libvirt error"));
+}
+std::string read_word(const fs::path& path) {
+    std::ifstream file(path);
+    std::string word;
+    file >> word;
+    return word;
+}
+unsigned number(std::string_view s, unsigned low, unsigned high) {
+    unsigned n{};
+    auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), n);
+    require(error == std::errc{} && end == s.data() + s.size() && n >= low && n <= high,
+            "number out of range: " + std::string(s));
+    return n;
+}
+struct VersionLock {
+    int fd = -1;
+    ~VersionLock() { if (fd >= 0) close(fd); }
+    void acquire() {
+        require(geteuid() == 0, "start requires a trusted host administrator");
+        fd = open("/run/claudefucker-version.lock", O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0600);
+        require(fd >= 0, "cannot open VM version lock");
+        int result;
+        do { result = flock(fd, LOCK_EX); } while (result < 0 && errno == EINTR);
+        require(result == 0, "cannot acquire VM version lock");
+    }
+};
+struct Config {
+    fs::path disk, seed, exchange, identity, hardware;
+    fs::path wg_dir = "/etc/claudefucker";
+    std::string uuid, mac, serial;
+    std::string cpu_model = "qemu64";
+    std::string manufacturer = "Generic", product = "Development System";
+    unsigned memory = 4096, cpus = 4;
+    bool online = true;
+    std::set<std::string> pci;
+};
+bool fixed_cpu_model(const std::string& value) {
+    return value == "qemu64" || value == "Haswell-noTSX";
+}
+void load_hardware(Config& c) {
+    require(fs::is_regular_file(c.hardware) && fs::file_size(c.hardware) <= 4096,
+            "expected a regular hardware profile (up to 4096 bytes)");
+    std::ifstream input(c.hardware);
+    require(bool(input), "cannot open hardware profile");
+    std::set<std::string> keys;
+    for (std::string line; std::getline(input, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line.front() == '#') continue;
+        const auto split = line.find('=');
+        require(split != std::string::npos, "hardware profile requires key=value");
+        const auto key = line.substr(0, split), value = line.substr(split + 1);
+        require(keys.insert(key).second && !value.empty() && value.size() <= 64 &&
+                value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,_-()") == std::string::npos,
+                "invalid hardware profile entry: " + key);
+        if (key == "manufacturer") c.manufacturer = value;
+        else if (key == "product") c.product = value;
+        else if (key == "cpu_model" && fixed_cpu_model(value)) c.cpu_model = value;
+        else throw std::runtime_error("unsupported hardware profile entry: " + key);
+    }
+    require(input.eof() && keys.size() == 3, "hardware profile requires manufacturer, product and cpu_model");
+}
+Config parse(int argc, char** argv) {
+    Config c;
+    std::set<std::string> seen;
+    for (int i = 2; i < argc; ++i) {
+        std::string key = argv[i];
+        require(key == "--pci" || seen.insert(key).second, "duplicate option: " + key);
+        if (key == "--online") { c.online = true; continue; }
+        if (key == "--offline") { c.online = false; continue; }
+        require(key == "--disk" || key == "--seed" || key == "--memory" || key == "--cpus" || key == "--pci" || key == "--identity" || key == "--exchange" || key == "--cpu-model" || key == "--hardware-profile" || key == "--wg-dir",
+                "unknown option: " + key);
+        require(++i < argc, "missing value for " + key);
+        std::string val = argv[i];
+        if (key == "--disk") c.disk = val;
+        if (key == "--seed") c.seed = val;
+        if (key == "--exchange") c.exchange = val;
+        if (key == "--identity") c.identity = val;
+        if (key == "--hardware-profile") c.hardware = val;
+        if (key == "--wg-dir") c.wg_dir = val;
+        if (key == "--cpu-model") {
+            require(fixed_cpu_model(val), "unsupported CPU model: " + val);
+            c.cpu_model = val;
+        }
+        if (key == "--memory") c.memory = number(val, 512, 1048576);
+        if (key == "--cpus") c.cpus = number(val, 1, 128);
+        if (key == "--pci") {
+            static const std::regex bdf(R"([0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\.[0-7])");
+            require(std::regex_match(val, bdf) && c.pci.insert(val).second, "invalid or duplicate PCI BDF: " + val);
+        }
+    }
+    require(!seen.contains("--offline") || (!seen.contains("--online") && !seen.contains("--wg-dir")),
+            "--offline conflicts with --online or --wg-dir");
+    require(!c.online || c.wg_dir.is_absolute(), "--wg-dir must be an absolute path");
+    require(!c.disk.empty(), "--disk FILE is required");
+    if (c.identity.empty()) c.identity = c.disk.parent_path() / "identity.uuid";
+    for (auto* p : {&c.disk, &c.seed, &c.exchange, &c.identity}) {
+        if (p->empty()) continue;
+        require(fs::is_regular_file(*p), "not a regular file: " + p->string());
+        *p = fs::canonical(*p);
+    }
+    const std::vector<fs::path> files{c.disk, c.seed, c.exchange, c.identity};
+    for (std::size_t i = 0; i < files.size(); ++i)
+        for (std::size_t j = i + 1; j < files.size(); ++j)
+            require(files[i].empty() || files[j].empty() || !fs::equivalent(files[i], files[j]),
+                    "disk, seed, exchange and identity must be different files");
+    std::ifstream identity(c.identity);
+    std::string extra;
+    std::getline(identity, c.uuid);
+    static const std::regex uuid(R"([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})");
+    require(std::regex_match(c.uuid, uuid) && !std::getline(identity, extra), "invalid instance identity (expected one UUIDv4)");
+    c.mac = "02";
+    for (std::size_t i = 26; i < 36; i += 2) c.mac += ":" + c.uuid.substr(i, 2);
+    for (const char ch : c.uuid.substr(0, 22)) if (ch != '-') c.serial += ch;
+    if (!seen.contains("--hardware-profile")) {
+        const auto local = c.disk.parent_path() / "hardware.conf";
+        if (fs::exists(local) || fs::is_symlink(local)) c.hardware = local;
+    }
+    if (!c.hardware.empty() || seen.contains("--hardware-profile")) {
+        const auto requested_cpu = c.cpu_model;
+        load_hardware(c);
+        require(!seen.contains("--cpu-model") || requested_cpu == c.cpu_model,
+                "--cpu-model conflicts with the hardware profile");
+    }
+    const auto domain_id = c.disk.parent_path() / "domain.uuid";
+    if (fs::exists(domain_id) || fs::is_symlink(domain_id)) {
+        require(fs::is_regular_file(fs::symlink_status(domain_id)), "invalid domain.uuid file");
+        std::ifstream input(domain_id);
+        std::getline(input, c.uuid);
+        require(std::regex_match(c.uuid, uuid) && !std::getline(input, extra), "invalid domain UUIDv4");
+    }
+    return c;
+}
+void check_pci(const std::set<std::string>& pci) {
+    bool nvidia = false;
+    for (const auto& addr : pci) {
+        const auto dev = fs::path(devices) / addr;
+        require(read_word(dev / "vendor") == "0x10de", addr + ": only NVIDIA functions are permitted");
+        const auto cls = read_word(dev / "class");
+        nvidia |= cls.starts_with("0x03");
+        require(cls.starts_with("0x03") || cls.starts_with("0x0403"), addr + ": only GPU/display and HDMI audio functions are permitted");
+        require(fs::is_directory(dev / "iommu_group" / "devices"), addr + ": no IOMMU group");
+        for (const auto& member : fs::directory_iterator(dev / "iommu_group" / "devices")) {
+            auto bdf = member.path().filename().string();
+            require(pci.contains(bdf), addr + ": missing IOMMU group member " + bdf);
+        }
+        std::error_code ec;
+        require(fs::read_symlink(dev / "driver", ec).filename() == "vfio-pci",
+                addr + ": not prebound to vfio-pci; refusing to detach a host driver");
+    }
+    require(pci.empty() || nvidia, "at least one NVIDIA display function is required with --pci");
+}
+using Node = xmlNode*;
+Node elem(Node parent, const char* tag, const std::string& value = {}) {
+    auto* node = xmlNewTextChild(parent, nullptr, BAD_CAST tag, value.empty() ? nullptr : BAD_CAST value.c_str());
+    require(node != nullptr, "cannot allocate XML element");
+    return node;
+}
+void attr(Node node, const char* key, const std::string& value) {
+    require(xmlNewProp(node, BAD_CAST key, BAD_CAST value.c_str()) != nullptr, "cannot allocate XML attribute");
+}
+std::string xml(const Config& c) {
+    std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> doc(xmlNewDoc(BAD_CAST "1.0"), xmlFreeDoc);
+    require(bool(doc), "cannot allocate XML document");
+    auto* root = xmlNewNode(nullptr, BAD_CAST "domain");
+    require(root != nullptr, "cannot allocate XML root");
+    xmlDocSetRootElement(doc.get(), root);
+    attr(root, "type", "kvm");
+    elem(root, "name", name);
+    elem(root, "uuid", c.uuid);
+    auto info = elem(root, "sysinfo");
+    attr(info, "type", "smbios");
+    auto entry = [](Node parent, const char* key, const std::string& value) {
+        attr(elem(parent, "entry", value), "name", key);
+    };
+    auto bios = elem(info, "bios");
+    entry(bios, "vendor", c.manufacturer);
+    entry(bios, "version", "1.0");
+    entry(bios, "date", "01/01/2024");
+    auto system = elem(info, "system");
+    entry(system, "manufacturer", c.manufacturer);
+    entry(system, "product", c.product);
+    entry(system, "version", "1.0");
+    entry(system, "serial", c.serial);
+    entry(system, "uuid", c.uuid);
+    entry(system, "sku", "Default");
+    entry(system, "family", "Desktop");
+    auto board = elem(info, "baseBoard");
+    entry(board, "manufacturer", c.manufacturer);
+    entry(board, "product", c.product);
+    entry(board, "version", "1.0");
+    entry(board, "serial", "B" + c.serial);
+    auto chassis = elem(info, "chassis");
+    entry(chassis, "manufacturer", c.manufacturer);
+    entry(chassis, "version", "1.0");
+    entry(chassis, "serial", "C" + c.serial);
+    attr(elem(root, "memory", std::to_string(c.memory)), "unit", "MiB");
+    elem(root, "vcpu", std::to_string(c.cpus));
+    auto os = elem(root, "os");
+    auto type = elem(os, "type", "hvm");
+    attr(type, "arch", "x86_64");
+    attr(type, "machine", "q35");
+    attr(elem(os, "boot"), "dev", "hd");
+    attr(elem(os, "smbios"), "mode", "sysinfo");
+    auto features = elem(root, "features");
+    elem(features, "acpi");
+    elem(features, "apic");
+    attr(elem(features, "vmport"), "state", "off");
+    attr(elem(features, "ps2"), "state", "off");
+    // Suppress guest-facing KVM CPUID leaves without changing domain type.
+    attr(elem(elem(features, "kvm"), "hidden"), "state", "on");
+    auto cpu = elem(root, "cpu");
+    attr(cpu, "mode", "custom");
+    attr(elem(cpu, "model", c.cpu_model), "fallback", "forbid");
+    auto topology = elem(cpu, "topology");
+    attr(topology, "sockets", "1");
+    attr(topology, "cores", std::to_string(c.cpus));
+    attr(topology, "threads", "1");
+    auto hypervisor = elem(cpu, "feature");
+    attr(hypervisor, "policy", "disable");
+    attr(hypervisor, "name", "hypervisor");
+    elem(root, "on_reboot", "restart");
+    elem(root, "on_crash", "destroy");
+    auto dev = elem(root, "devices");
+    auto disk = [&](const fs::path& path, bool cd, bool exchange = false) {
+        auto d = elem(dev, "disk");
+        attr(d, "type", "file");
+        attr(d, "device", cd ? "cdrom" : "disk");
+        auto driver = elem(d, "driver");
+        attr(driver, "name", "qemu");
+        attr(driver, "type", (cd || exchange) ? "raw" : "qcow2");
+        attr(elem(d, "source"), "file", path.string());
+        auto target = elem(d, "target");
+        attr(target, "dev", cd ? "sda" : exchange ? "vdb" : "vda");
+        attr(target, "bus", cd ? "sata" : "virtio");
+        if (cd) elem(d, "readonly");
+        else elem(d, "serial", (exchange ? "E" : "S") + c.serial);
+    };
+    disk(c.disk, false);
+    if (!c.exchange.empty()) disk(c.exchange, false, true);
+    if (!c.seed.empty()) disk(c.seed, true);
+    auto serial = elem(dev, "serial");
+    attr(serial, "type", "pty");
+    auto target = elem(serial, "target");
+    attr(target, "type", "isa-serial");
+    attr(target, "port", "0");
+    auto console = elem(dev, "console");
+    attr(console, "type", "pty");
+    attr(elem(console, "target"), "type", "serial");
+    attr(elem(elem(dev, "video"), "model"), "type", "none");
+    attr(elem(dev, "memballoon"), "model", "none");
+    attr(elem(dev, "controller"), "type", "usb");
+    auto usb = xmlLastElementChild(dev);
+    attr(usb, "model", "none");
+    if (c.online) {
+        auto nic = elem(dev, "interface");
+        attr(nic, "type", "bridge");
+        attr(elem(nic, "mac"), "address", c.mac);
+        attr(elem(nic, "source"), "bridge", "cf12br");
+        attr(elem(nic, "target"), "dev", "cf12vm");
+        attr(elem(nic, "model"), "type", "virtio");
+    }
+    for (const auto& addr : c.pci) {
+        auto host = elem(dev, "hostdev");
+        attr(host, "mode", "subsystem");
+        attr(host, "type", "pci");
+        attr(host, "managed", "no");
+        auto p = elem(elem(host, "source"), "address");
+        attr(p, "domain", "0x" + addr.substr(0, 4));
+        attr(p, "bus", "0x" + addr.substr(5, 2));
+        attr(p, "slot", "0x" + addr.substr(8, 2));
+        attr(p, "function", "0x" + addr.substr(11, 1));
+    }
+    xmlChar* bytes = nullptr;
+    int size = 0;
+    xmlDocDumpFormatMemoryEnc(doc.get(), &bytes, &size, "UTF-8", 1);
+    std::unique_ptr<xmlChar, decltype(xmlFree)> rendered(bytes, xmlFree);
+    require(bytes && size > 0, "cannot serialize XML");
+    return {reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(size)};
+}
+void network_ensure(const Config& c) {
+    const pid_t child = fork();
+    require(child >= 0, "fork failed");
+    if (child == 0) {
+        execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "ensure", c.wg_dir.c_str(), c.mac.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    pid_t done;
+    do { done = waitpid(child, &status, 0); } while (done == -1 && errno == EINTR);
+    require(done == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "isolated network is not ready; start refused");
+}
+void usage() {
+    std::cout << "Usage: claudefucker {doctor|status|console|stop|destroy}\n"
+                 "       claudefucker {xml|start} --disk FILE [--seed FILE] [--offline]\n"
+                 "                    [--wg-dir ABSOLUTE_DIRECTORY (default /etc/claudefucker)]\n"
+                 "                    [--identity FILE] [--exchange RAW] [--memory MiB] [--cpus N]\n"
+                 "                    [--hardware-profile FILE] [--cpu-model MODEL] [--pci DDDD:BB:SS.F ...]\n"
+                 "       claudefucker snapshots INSTANCE | snapshot INSTANCE NAME\n"
+                 "       claudefucker baseline INSTANCE SNAPSHOT | fork INSTANCE SNAPSHOT NEW_INSTANCE\n"
+                 "       claudefucker rollback INSTANCE SNAPSHOT --yes\n";
+}
+}
+int main(int argc, char** argv) try {
+    if (argc == 1 || std::string_view(argv[1]) == "--help") { usage(); return argc == 1 ? 2 : 0; }
+    std::string_view cmd = argv[1];
+    if (cmd == "snapshot" || cmd == "snapshots" || cmd == "baseline" || cmd == "fork" || cmd == "rollback") {
+        std::vector<char*> args{const_cast<char*>("bash"), const_cast<char*>("-p"),
+                                const_cast<char*>(CF_VERSIONS_SCRIPT)};
+        for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+        args.push_back(nullptr);
+        execv("/usr/bin/bash", args.data());
+        throw std::runtime_error("cannot execute version manager");
+    }
+    VersionLock version_lock;
+    if (cmd == "start") version_lock.acquire();
+    Config c;
+    if (cmd == "xml" || cmd == "start") c = parse(argc, argv);
+    else require(argc == 2, "unexpected arguments");
+    if (cmd == "xml") { std::cout << xml(c); return 0; }
+    if (cmd == "console") {
+        execl("/usr/bin/virsh", "virsh", "--connect", uri, "console", name, static_cast<char*>(nullptr));
+        throw std::runtime_error("cannot execute virsh");
+    }
+    require(cmd == "doctor" || cmd == "status" || cmd == "stop" || cmd == "destroy" || cmd == "start", "unknown command");
+    if (cmd == "start") check_pci(c.pci);
+    virSetErrorFunc(nullptr, [](void*, virErrorPtr) {});
+    std::unique_ptr<virConnect, decltype(&virConnectClose)> connection(virConnectOpen(uri), virConnectClose);
+    virt_check(bool(connection), "connect qemu:///system");
+    if (cmd == "doctor") {
+        require(access("/dev/kvm", R_OK | W_OK) == 0, "cannot access /dev/kvm");
+        std::cout << "KVM device and qemu:///system available\n";
+        if (fs::is_directory(devices)) for (const auto& dev : fs::directory_iterator(devices)) {
+            if (read_word(dev.path() / "vendor") != "0x10de") continue;
+            std::error_code error;
+            auto driver = fs::read_symlink(dev.path() / "driver", error).filename();
+            auto group = fs::read_symlink(dev.path() / "iommu_group", error).filename();
+            std::cout << dev.path().filename().string() << " class=" << read_word(dev.path() / "class")
+                      << " driver=" << driver.string() << " group=" << group.string() << '\n';
+            if (read_word(dev.path() / "boot_vga") == "1") {
+                std::cout << "  firmware boot VGA; verify an independent host console before prebinding\n";
+            }
+            const auto drm = dev.path() / "drm";
+            if (!fs::is_directory(drm)) continue;
+            for (const auto& card : fs::directory_iterator(drm)) {
+                if (!card.path().filename().string().starts_with("card")) continue;
+                for (const auto& output : fs::directory_iterator(card.path())) {
+                    if (read_word(output.path() / "status") == "connected") {
+                        std::cout << "  connected host DRM output: " << output.path().filename().string() << '\n';
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+    using Domain = std::unique_ptr<virDomain, decltype(&virDomainFree)>;
+    if (cmd == "start") {
+        Domain existing(virDomainLookupByName(connection.get(), name), virDomainFree);
+        require(!existing, "VM already exists; stop it before starting another instance");
+        virt_check(virGetLastError() && virGetLastError()->code == VIR_ERR_NO_DOMAIN,
+                   "check existing VM before network setup");
+        if (c.online) network_ensure(c);
+        const auto spec = xml(c);
+        Domain domain(virDomainCreateXML(connection.get(), spec.c_str(), VIR_DOMAIN_START_VALIDATE), virDomainFree);
+        virt_check(bool(domain), "start VM");
+        std::cout << "claudefucker started (" << (c.online ? "isolated exit" : "no NIC") << ")\n";
+        return 0;
+    }
+    Domain dom(virDomainLookupByName(connection.get(), name), virDomainFree);
+    if (!dom && cmd == "status" && virGetLastError() && virGetLastError()->code == VIR_ERR_NO_DOMAIN) {
+        std::cout << "stopped\n";
+        return 0;
+    }
+    virt_check(bool(dom), "lookup VM");
+    if (cmd == "stop") virt_check(virDomainShutdownFlags(dom.get(), VIR_DOMAIN_SHUTDOWN_ACPI_POWER_BTN) == 0, "send ACPI shutdown");
+    if (cmd == "destroy") virt_check(virDomainDestroy(dom.get()) == 0, "force stop VM");
+    if (cmd == "status") {
+        int state = 0, reason = 0;
+        const int result = virDomainGetState(dom.get(), &state, &reason, 0);
+        if (result < 0 && virGetLastError() && virGetLastError()->code == VIR_ERR_NO_DOMAIN) {
+            std::cout << "stopped\n";
+            return 0;
+        }
+        virt_check(result == 0, "get VM state");
+        std::cout << (state == VIR_DOMAIN_RUNNING ? "running" : "state=" + std::to_string(state)) << '\n';
+    }
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << "claudefucker: " << error.what() << '\n';
+    return 1;
+}
