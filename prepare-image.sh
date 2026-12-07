@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 script_dir=$(dirname -- "$(realpath -e -- "$0")")
-usage() { echo 'Usage: prepare-image.sh TRUSTED_BOOKWORM_BASE.qcow2 NEW_VM_DIRECTORY [--offline] [--with-admin]' >&2; exit 2; }
+usage() { echo 'Usage: prepare-image.sh TRUSTED_BOOKWORM_BASE.qcow2 NEW_VM_DIRECTORY [--offline] [--with-admin] [--with-browser]' >&2; exit 2; }
 [[ $# -ge 2 ]] || usage
 base=$(realpath -e -- "$1")
 dest=$2
@@ -10,14 +10,17 @@ shift 2
 online=true
 network_mode=
 admin=false
+browser=false
 for option in "$@"; do
   case $option in
     --online|--offline) [[ -z $network_mode ]] || usage; network_mode=$option
       if [[ $option == --offline ]]; then online=false; fi ;;
     --with-admin) [[ $admin == false ]] || usage; admin=true ;;
+    --with-browser) [[ $browser == false ]] || usage; browser=true ;;
     *) usage ;;
   esac
 done
+! $browser || $online || { echo '--with-browser requires online mode' >&2; exit 2; }
 [[ -f $base && ! -e $dest && ! -L $dest && ! -e ${dest%/}.snapshots && ! -L ${dest%/}.snapshots ]] || { echo 'Need a local base image and a new destination directory' >&2; exit 1; }
 [[ -t 0 ]] || { echo 'A terminal is required to set guest passwords' >&2; exit 1; }
 ask_password() {
@@ -85,6 +88,27 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
     '    install -d -m 0755 /exchange' \
     "    printf 'LABEL=DATA /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
     "    if [ -e /dev/disk/by-label/DATA ]; then mount /exchange; fi"
+  if $browser; then
+    printf '%s\n' \
+      '  - [apt-get, update]' \
+      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, chromium]' \
+      '  - |' \
+      "    cat <<'EOF' > /usr/local/bin/start-display" \
+      '    #!/usr/bin/bash' \
+      '    set -euo pipefail' \
+      '    url=${1:-about:blank}' \
+      "    ip=\$(ip -4 -o addr show dev eth0 | awk '{split(\$4,a,\"/\"); print a[1]}' | head -n1)" \
+      '    pkill -u "$(id -u)" -x Xvfb || true' \
+      '    pkill -u "$(id -u)" -x x11vnc || true' \
+      '    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &' \
+      '    sleep 1' \
+      '    export DISPLAY=:99' \
+      '    openbox >/tmp/openbox.log 2>&1 &' \
+      '    chromium --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "$url" >/tmp/chromium.log 2>&1 &' \
+      '    exec x11vnc -display :99 -listen "$ip" -rfbport 5900 -forever -shared -noshm -nopw -quiet' \
+      '    EOF' \
+      '    chmod 0755 /usr/local/bin/start-display'
+  fi
 } > "$work/user-data"
 unset dev_hash admin_hash
 if $online; then

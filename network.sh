@@ -55,6 +55,7 @@ table inet claudefucker {
         type filter hook input priority 0; policy drop;
         iifname "lo" accept
         iifname "$lan" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+        iifname "$lan" ip saddr $ipv4_guest ct state established tcp sport 5900 accept
     }
     chain output {
         type filter hook output priority 0; policy drop;
@@ -62,6 +63,7 @@ table inet claudefucker {
         oifname "$lan" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
         oifname "$lan" ip daddr $ipv4_guest icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
         oifname "$lan" ip6 daddr $ipv6_guest icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } accept
+        oifname "$lan" ip daddr $ipv4_guest tcp dport 5900 ct state { new, established } accept
     }
     chain forward {
         type filter hook forward priority 0; policy drop;
@@ -214,11 +216,18 @@ case ${1:-} in
     trap - EXIT
     ;;
   verify) shift; verify "$@" ;;
-  web) fail 'web ingress is disabled; use guest-side headless screenshot interaction' ;;
+  web) fail 'web ingress is disabled; use display for VNC pixel streaming' ;;
+  display)
+    [[ $# == 2 && $2 == /* && ! -e $2 && ! -L $2 && $2 != *,* ]] || fail 'usage: network.sh display /absolute/new/display.sock'
+    verify
+    ipv4_guest=$(<"$state/ipv4.guest")
+    exec 9>&-
+    exec ip netns exec "$ns" socat "UNIX-LISTEN:$2,fork,mode=0600" "TCP4:$ipv4_guest:5900,connect-timeout=5"
+    ;;
   down)
     [[ $# == 1 && -d $state ]] || fail 'no project network state to clean up'
     assert_unused
     cleanup
     ;;
-  *) fail 'commands: up WG_SETCONF IPV4/CIDR IPV6/CIDR WEB_PORT IDENTITY_UUID_FILE | verify [MAC] | web SOCKET | down' ;;
+  *) fail 'commands: up WG_SETCONF IPV4/CIDR IPV6/CIDR WEB_PORT IDENTITY_UUID_FILE | verify [MAC] | display SOCKET | down' ;;
 esac
