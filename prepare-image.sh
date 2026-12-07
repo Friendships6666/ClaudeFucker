@@ -42,6 +42,14 @@ if $admin; then
 fi
 unset password dev_password
 mkdir -m 0700 -- "$dest"
+if command -v setfacl >/dev/null 2>&1; then
+  for q in libvirt-qemu qemu; do
+    if id -u "$q" >/dev/null 2>&1; then
+      setfacl -m "u:$q:--x" "$dest" 2>/dev/null || true
+      break
+    fi
+  done
+fi
 cd -- "$dest"
 work=$(mktemp -d -p . .seed.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT

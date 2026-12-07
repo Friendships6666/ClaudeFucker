@@ -130,6 +130,14 @@ WARN
         printf '%s\n' "$(< /proc/sys/kernel/random/uuid)" > "$stage/domain.uuid"
         chmod 0600 -- "$stage"/*
         if [[ $EUID == 0 ]]; then chown --reference="$instance" -- "$stage/domain.uuid"; fi
+        chmod --reference="$instance" -- "$stage"
+        getfacl -cp -- "$instance" | setfacl --set-file=- -- "$stage" 2>/dev/null || true
+        for q in libvirt-qemu qemu; do
+            if id -u "$q" >/dev/null 2>&1; then
+                setfacl -m "u:$q:--x" "$stage" 2>/dev/null || true
+                break
+            fi
+        done
         sync -f -- "$stage"
         mv -T --no-clobber -- "$stage" "$target"
         [[ ! -e $stage ]] || fail 'fork destination appeared during commit'
