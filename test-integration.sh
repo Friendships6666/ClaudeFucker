@@ -111,7 +111,7 @@ start online
 [[ -f /run/claudefucker-net/managed ]]
 printf 'validated: start set up the isolated exit automatically\n'
 socat 'TCP6-LISTEN:18081,bind=[2001:db8:cf::9],ipv6only=1,reuseaddr,fork' OPEN:/dev/null & pids+=("$!")
-./network.sh web "$work/web.sock" & pids+=("$!")
+! ./network.sh web "$work/web.sock" || exit 1
 coproc PROBE { timeout 120 python3 -u console-smoke.py online "$work/dev.pass" "$work/admin.pass"; }
 probe=$PROBE_PID
 pids+=("$probe")
@@ -119,9 +119,6 @@ exec {input}>&"${PROBE[1]}" {output}<&"${PROBE[0]}"
 while IFS= read -r line <&"$output"; do
     printf '%s\n' "$line"
     case $line in
-        'ready: web')
-            curl --retry 6 --retry-all-errors --retry-delay 1 --max-time 5 -fsS -o /dev/null -w 'Web HTTP %{http_code}\n' --unix-socket "$work/web.sock" http://localhost/
-            printf 'continue\n' >&"$input" ;;
         'ready: down')
             ip -n cf12gw link set cf12exit down
             ip -j link show up | jq -e 'any(.[]; .ifname != "lo" and .ifname != "cf12test" and .ifname != "cf12br" and .ifname != "cf12peer" and .ifname != "cf12vm")' >/dev/null

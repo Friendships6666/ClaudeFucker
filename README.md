@@ -74,8 +74,8 @@ sudo chmod 0600 /etc/claudefucker/exit.params
 
 - `exit.conf` 为原生 `wg setconf` 配置文件，仅允许配置一个 Peer 且 `AllowedIPs = 0.0.0.0/0, ::/0`。
 - `exit.params` 为单行配置：`IPV4/CIDR IPV6/CIDR WEB_PORT`（例如 `10.20.30.2/32 fdc1:30::2/128 8080`）。可通过 `start --wg-dir ABSOLUTE_DIRECTORY` 指定其他目录。
-- 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机及 Web 桥接，再执行 `sudo ./network.sh down`。
-- 如需暴露客体内 `WEB_PORT`（默认 `8080`）的 Web 服务到宿主机 Unix socket，可执行 `sudo ./network.sh web /absolute/private/path/web.sock`（客体服务绑定实例自身的 `eth0` IPv4 地址即可）。
+- 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机，再执行 `sudo ./network.sh down`。
+- **禁止外部端口打开客体 Web 服务**：宿主机与命名空间侧已彻底禁止入站访问客体 Web 端口（`network.sh web` 已禁用），避免物理机浏览器直接打开页面泄露指纹。如需查看或操作客体内的 Web 界面，请在客体内通过无头浏览器（如 Playwright / Chromium `--headless` / Xvfb）以截图与像素坐标事件方式交互，并通过 `/exchange` 导出结果图片。
 
 ## 硬件档案
 
