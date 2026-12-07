@@ -99,12 +99,17 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
   if $browser; then
     printf '%s\n' \
       '  - [apt-get, update]' \
-      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates, build-essential, clang, lld, cmake, ninja-build, meson, pkg-config, gdb, git, ripgrep, fd-find, jq, vim, tree, htop, unzip, zip, xz-utils, rsync, wget, openssh-client, python3, python3-pip, python3-venv, python3-dev, golang-go, rustc, cargo, sqlite3, libsqlite3-dev, libssl-dev, zlib1g-dev]' \
+      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates, build-essential, clang, lld, cmake, ninja-build, meson, pkg-config, gdb, git, ripgrep, fd-find, jq, vim, tree, htop, unzip, zip, xz-utils, rsync, wget, openssh-client, python3, python3-pip, python3-venv, python3-dev, sqlite3, libsqlite3-dev, libssl-dev, zlib1g-dev]' \
       '  - |' \
       '    node_tar=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk "/linux-x64\\.tar\\.xz$/{print \$2; exit}")' \
       '    curl -fsSL "https://nodejs.org/dist/latest-v24.x/$node_tar" | tar -xJ -C /usr/local --strip-components=1' \
+      '    go_ver=$(curl -fsSL "https://go.dev/VERSION?m=text" | head -n1)' \
+      '    rm -rf /usr/local/go' \
+      '    curl -fsSL "https://go.dev/dl/${go_ver}.linux-amd64.tar.gz" | tar -xz -C /usr/local' \
+      '    su - dev -c '\''curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal'\''' \
+      '    su - dev -c '\''curl -fsSL https://astral.sh/uv/install.sh | sh'\''' \
       '    su - dev -c '\''mkdir -p ~/.npm-global ~/.local/bin ~/go ~/.cargo'\''' \
-      "    printf '\\nexport NPM_CONFIG_PREFIX=\"\$HOME/.npm-global\"\\nexport GOPATH=\"\$HOME/go\"\\nexport CARGO_HOME=\"\$HOME/.cargo\"\\nexport PATH=\"\$HOME/.npm-global/bin:\$HOME/.local/bin:\$HOME/go/bin:\$HOME/.cargo/bin:\$PATH\"\\n' >> /home/dev/.bashrc" \
+      "    printf '\\nexport NPM_CONFIG_PREFIX=\"\$HOME/.npm-global\"\\nexport GOPATH=\"\$HOME/go\"\\nexport CARGO_HOME=\"\$HOME/.cargo\"\\nexport PATH=\"/usr/local/go/bin:\$HOME/.npm-global/bin:\$HOME/.local/bin:\$HOME/go/bin:\$HOME/.cargo/bin:\$PATH\"\\n' >> /home/dev/.bashrc" \
       '  - |' \
       '    install -d -m 0755 /etc/apt/keyrings' \
       '    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg' \
