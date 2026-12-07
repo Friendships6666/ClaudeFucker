@@ -122,8 +122,8 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
       '    set -euo pipefail' \
       '    url=${1:-about:blank}' \
       "    ip=\$(ip -4 -o addr show dev eth0 | awk '{split(\$4,a,\"/\"); print a[1]}' | head -n1)" \
-      '    pkill -u "$(id -u)" -x Xvfb || true' \
-      '    pkill -u "$(id -u)" -x x11vnc || true' \
+      '    pkill -9 -u "$(id -u)" -x Xvfb || true' \
+      '    pkill -9 -u "$(id -u)" -x x11vnc || true' \
       '    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &' \
       '    sleep 1' \
       '    export DISPLAY=:99' \
