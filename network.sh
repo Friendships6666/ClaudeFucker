@@ -62,8 +62,8 @@ table inet claudefucker {
     }
     chain forward {
         type filter hook forward priority -10; policy accept;
-        iifname "$br" oifname "$exit_iface" ip saddr $ipv4_guest ip daddr != @forbidden4 ct state { new, established, related } accept
-        iifname "$br" oifname "$exit_iface" ip6 saddr $ipv6_guest ip6 daddr 2000::/3 ip6 daddr != @forbidden6 ct state { new, established, related } accept
+        iifname "$br" oifname "$exit_iface" meta l4proto { tcp, udp } ip saddr $ipv4_guest ip daddr != @forbidden4 ct state { new, established, related } accept
+        iifname "$br" oifname "$exit_iface" meta l4proto { tcp, udp } ip6 saddr $ipv6_guest ip6 daddr 2000::/3 ip6 daddr != @forbidden6 ct state { new, established, related } accept
         iifname "$exit_iface" oifname "$br" ip daddr $ipv4_guest ct state { established, related } accept
         iifname "$exit_iface" oifname "$br" ip6 daddr $ipv6_guest ct state { established, related } accept
         iifname "$br" drop
