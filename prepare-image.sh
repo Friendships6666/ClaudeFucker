@@ -99,7 +99,7 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
   if $browser; then
     printf '%s\n' \
       '  - [apt-get, update]' \
-      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates]' \
+      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates, build-essential, clang, lld, cmake, ninja-build, meson, pkg-config, gdb, git, ripgrep, fd-find, jq, vim, tree, htop, unzip, zip, xz-utils, rsync, wget, openssh-client, python3, python3-pip, python3-venv, python3-dev, nodejs, npm, golang-go, rustc, cargo, sqlite3, libsqlite3-dev, libssl-dev, zlib1g-dev]' \
       '  - |' \
       '    install -d -m 0755 /etc/apt/keyrings' \
       '    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg' \
