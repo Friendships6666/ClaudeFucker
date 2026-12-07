@@ -66,10 +66,10 @@ printf '%b\n' \
 
 echo
 printf '%b\n' \
-  '  \033[1;38;2;74;222;128m╭─【重要承诺：仅局部安装 / 零全局污染】──────────────────────────────────╮\033[0m' \
-  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 所有编译产物(build/)、磁盘(images/)与快照仅保存在当前文件夹内\033[0m       \033[1;38;2;74;222;128m│\033[0m' \
-  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 绝不往 /usr/bin 写全局程序，不改动宿主机全局网络/防火墙配置\033[0m         \033[1;38;2;74;222;128m│\033[0m' \
-  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 停机清理后删掉本目录即可完整卸载（支持 Arch/Debian/Fedora等）\033[0m       \033[1;38;2;74;222;128m│\033[0m' \
+  '  \033[1;38;2;74;222;128m╭─【透明说明：项目文件局部存放 / 宿主机最小改动】──────────────────────╮\033[0m' \
+  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 编译产物(build/)、磁盘(images/)与快照仅保存在当前项目文件夹内\033[0m       \033[1;38;2;74;222;128m│\033[0m' \
+  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 宿主机仅涉及：依赖包、libvirt服务、父目录--x与/etc/claudefucker\033[0m   \033[1;38;2;74;222;128m│\033[0m' \
+  '  \033[1;38;2;74;222;128m│\033[0m\033[1;97m  * 绝不往 /usr/bin 写程序，不改动宿主机原有网络与防火墙规则\033[0m            \033[1;38;2;74;222;128m│\033[0m' \
   '  \033[1;38;2;74;222;128m╰────────────────────────────────────────────────────────────────────────╯\033[0m'
 
 printf '%b\n' \
@@ -314,32 +314,42 @@ if [[ -f /etc/claudefucker/exit.conf && -f /etc/claudefucker/exit.params ]]; the
     configure_wg=true
   fi
 else
-  warn "当前尚未配置 /etc/claudefucker/exit.conf 与 exit.params（未配置时默认联网模式无法启动）。"
-  if ask_yn "现在引导配置 WireGuard 出口文件吗？（若暂无，可选 n 先用 --offline 离线体验）" Y; then
-    configure_wg=true
-  fi
+  warn "未检测到 /etc/claudefucker/exit.conf 与 exit.params。"
+  warn "为防止虚拟机流量泄露物理机真实 IP 或扫描内网，本向导【强制要求】配置 WireGuard 出口！"
+  configure_wg=true
 fi
 
 if $configure_wg; then
   cat <<'WG_HELP'
 
-WireGuard 配置要求：
-  1. exit.conf 必须是原生 wg setconf 格式（不要包含 Address / DNS 等 wg-quick 专属字段），
-     且 [Peer] 中只能有一个节点并包含 AllowedIPs = 0.0.0.0/0, ::/0。
-  2. 隧道内网 IPv4/CIDR 与 IPv6/CIDR 由你的 WireGuard 服务端分配（例如 10.20.30.2/32 与 fdc1:30::2/128）。
+什么是 WireGuard？为什么必须配置？
+  - WireGuard 是 Linux 内核原生的轻量级加密隧道（VPN）。
+  - 本项目会把虚拟机所有 IPv4/IPv6 流量强制锁死进这条加密隧道，发往你的海外节点再访问公网；
+    即使外部突然断网，流量也会直接阻断，绝不会回退到物理机直连。
+
+配置要求（不可跳过）：
+  1. 准备一份由你的 WireGuard 服务端生成的客户端配置文件（支持直接导入 wg-quick 配置，
+     脚本会自动剥离 Address/DNS 等字段），其中 [Peer] 只能有一个节点且包含：
+     AllowedIPs = 0.0.0.0/0, ::/0
+  2. 准备好服务端分配的隧道 IPv4/CIDR 与 IPv6/CIDR（例如 10.20.30.2/32 与 fdc1:30::2/128）。
+  （如暂时还没有 WireGuard 配置文件，请按 Ctrl+C 退出，准备好后再重新运行 ./install.sh）
 WG_HELP
   while true; do
-    read -rp "请输入已准备好的 WireGuard 配置文件路径（支持绝对或相对路径，输入 skip 跳过）: " wg_src
-    if [[ $wg_src == skip ]]; then
-      warn "已跳过 WireGuard 配置，后续启动请加 --offline 或手动补齐 /etc/claudefucker/。"
-      break
+    read -rp "请输入 WireGuard 客户端配置文件路径（支持绝对或相对路径）: " wg_src
+    if [[ -z $wg_src || ! -f $wg_src ]]; then
+      err "找不到文件：${wg_src:-<空>}，请重新输入（按 Ctrl+C 可中止安装）。"
+      continue
     fi
-    if [[ ! -f $wg_src ]]; then
-      err "找不到文件：$wg_src，请重新输入。"
+    if ! grep -qi '\[Interface\]' "$wg_src" || ! grep -qi '\[Peer\]' "$wg_src"; then
+      err "文件格式不正确：缺少 [Interface] 或 [Peer] 段。"
+      continue
+    fi
+    if ! grep -q '0\.0\.0\.0/0' "$wg_src" || ! grep -q '::/0' "$wg_src"; then
+      err "安全策略拒绝：配置文件中的 AllowedIPs 必须同时包含 0.0.0.0/0 和 ::/0（双栈全局锁死）。"
       continue
     fi
     if grep -qiE '^\s*(Address|DNS|MTU|PostUp|PostDown|Table|SaveConfig)\s*=' "$wg_src"; then
-      warn "检测到 wg-quick 字段（如 Address/DNS）。将自动为你剥离这些字段生成原生 wg setconf 格式！"
+      warn "检测到 wg-quick 字段（如 Address/DNS），将自动剥离生成原生 wg setconf 格式。"
     fi
     read -rp "请输入服务端分配的隧道 IPv4/CIDR（例如 10.20.30.2/32）: " wg_v4
     read -rp "请输入服务端分配的隧道 IPv6/CIDR（例如 fdc1:30::2/128）: " wg_v6
