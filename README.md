@@ -12,7 +12,7 @@
 
 - **物理机信息隔离**：无 `virtiofs`/9p 宿主目录挂载、无剪贴板/USB 透传、无宿主机网卡或磁盘序列号暴露，仅提供串口控制台（`ttyS0`）与独立 FAT32 交换盘 `/exchange`。
 - **虚拟化特征抑制**：强制启用 KVM 隐藏（`kvm=off`）、清除 CPU `hypervisor` 标志位、关闭 `vmport` 与 `ps2`（`i8042`），禁用虚拟显卡和内存气球；存储采用 Intel AHCI SATA（`sda`/`sdb`）、网卡采用 Intel `e1000e`、USB 采用 `ich9-ehci1`，并完整填充 SMBIOS Type 0/1/2/3 字段（避免暴露默认的 `SeaBIOS`、`pc-q35-*`、`QEMU` 与 `virtio` 标识）。
-- **单一网络出口隔离**：在线模式通过宿主网桥 `cf12br` 连接独立网络命名空间 `cf12gw`，所有流量强制经由单一 WireGuard 接口 `cf12exit` 出网，并由 `nftables` 屏蔽私网、ULA 与链路本地地址；支持 `--offline` 完全断网启动。
+- **单一网卡出口锁死（零第三方 VPN）**：不依赖 WireGuard 或任何第三方 VPN 服务，通过独立网桥 `cf12br`、策略路由表（带 `blackhole` 兜底）与 `nftables`，将客体所有公网流量死锁到用户自己选定的宿主机网卡（如自有 TUN 代理网卡），同时屏蔽私网/宿主机访问；所选网卡一旦断开即立即断流，绝不回退到其他网卡。支持 `--offline` 完全断网启动。
 - **快照、基线与分支**：支持独立（无 backing file）快照、`initial` 基线、`fork` 克隆与基于 `mv --exchange` 的原子 `rollback`。
 
 ## 构建与运行
@@ -75,20 +75,18 @@ mcopy -i images/local/exchange.raw ./input.txt ::input.txt
 mcopy -i images/local/exchange.raw ::output.txt ./output.txt
 ```
 
-## 单一网络出口（WireGuard）
+## 单一网卡出口锁死（无需 WireGuard / 第三方 VPN）
 
-默认以联网模式启动（客体固定使用唯一 Intel `e1000e` 网卡 `eth0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
+默认以联网模式启动（客体固定使用唯一 Intel `e1000e` 网卡 `eth0`）。首次联网前需安装 `nftables`、`iproute2`、`jq`、`socat`，并运行 `./install.sh` 探测各网卡出口位置后手动选择要绑死的宿主机网卡（配置保存在 `/etc/claudefucker/exit.iface`，权限 `0600`）：
 
 ```sh
 sudo install -d -o root -g root -m 0700 /etc/claudefucker
-sudo install -o root -g root -m 0600 /absolute/path/to/exit.conf /etc/claudefucker/exit.conf
-sudoedit /etc/claudefucker/exit.params
-sudo chmod 0600 /etc/claudefucker/exit.params
+printf 'Meta\n' | sudo tee /etc/claudefucker/exit.iface >/dev/null
+sudo chmod 0600 /etc/claudefucker/exit.iface
 ```
 
-- `exit.conf` 为原生 `wg setconf` 配置文件，仅允许配置一个 Peer 且 `AllowedIPs = 0.0.0.0/0, ::/0`。
-- `exit.params` 为单行配置：`IPV4/CIDR IPV6/CIDR WEB_PORT`（例如 `10.20.30.2/32 fdc1:30::2/128 8080`）。可通过 `start --wg-dir ABSOLUTE_DIRECTORY` 指定其他目录。
-- 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机，再执行 `sudo ./network.sh down`。
+- **Fail-Closed 黑洞断流**：虚拟机流量通过策略路由表 `112` 强制只走绑定的出口网卡，并紧跟 `blackhole` 规则；一旦该网卡断开或代理进程退出，流量立即丢弃，绝不回退到宿主机其他网卡。可通过 `start --net-dir ABSOLUTE_DIRECTORY` 指定其他配置目录。
+- 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络状态，先停止虚拟机，再执行 `sudo ./network.sh down`。
 - **禁止外部端口打开客体 Web 服务**：宿主机与命名空间侧已彻底禁止入站访问客体 Web 端口（`network.sh web` 已禁用），避免物理机浏览器直接打开页面泄露指纹。
 - **实时像素流浏览器交互（VNC over Unix Socket）**：初始化镜像时可传入 `--with-browser`（需在线模式），首次启动会自动在客体内预装 `google-chrome-stable`、`xvfb`、`x11vnc` 与 `openbox` 并生成 `/usr/local/bin/start-display`（安装完成后可 `stop` → `snapshot` → `baseline` 固化为 `initial`）。使用时在客体串口执行 `start-display http://127.0.0.1:8080`，宿主机直接运行一条命令 **`sudo ./build/claudefucker display`** 即可自动拉起 `tigervnc` 窗口进行实时交互（关闭窗口自动清理临时连接），全程不暴露宿主机浏览器指纹。
 

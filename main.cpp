@@ -104,7 +104,7 @@ Config parse(int argc, char** argv) {
         require(key == "--pci" || seen.insert(key).second, "duplicate option: " + key);
         if (key == "--online") { c.online = true; continue; }
         if (key == "--offline") { c.online = false; continue; }
-        require(key == "--disk" || key == "--seed" || key == "--memory" || key == "--cpus" || key == "--pci" || key == "--identity" || key == "--exchange" || key == "--cpu-model" || key == "--hardware-profile" || key == "--wg-dir",
+        require(key == "--disk" || key == "--seed" || key == "--memory" || key == "--cpus" || key == "--pci" || key == "--identity" || key == "--exchange" || key == "--cpu-model" || key == "--hardware-profile" || key == "--net-dir" || key == "--wg-dir",
                 "unknown option: " + key);
         require(++i < argc, "missing value for " + key);
         std::string val = argv[i];
@@ -113,7 +113,7 @@ Config parse(int argc, char** argv) {
         if (key == "--exchange") c.exchange = val;
         if (key == "--identity") c.identity = val;
         if (key == "--hardware-profile") c.hardware = val;
-        if (key == "--wg-dir") c.wg_dir = val;
+        if (key == "--net-dir" || key == "--wg-dir") c.wg_dir = val;
         if (key == "--cpu-model") {
             require(fixed_cpu_model(val), "unsupported CPU model: " + val);
             c.cpu_model = val;
@@ -125,9 +125,9 @@ Config parse(int argc, char** argv) {
             require(std::regex_match(val, bdf) && c.pci.insert(val).second, "invalid or duplicate PCI BDF: " + val);
         }
     }
-    require(!seen.contains("--offline") || (!seen.contains("--online") && !seen.contains("--wg-dir")),
-            "--offline conflicts with --online or --wg-dir");
-    require(!c.online || c.wg_dir.is_absolute(), "--wg-dir must be an absolute path");
+    require(!seen.contains("--offline") || (!seen.contains("--online") && !seen.contains("--net-dir") && !seen.contains("--wg-dir")),
+            "--offline conflicts with --online or --net-dir");
+    require(!c.online || c.wg_dir.is_absolute(), "--net-dir must be an absolute path");
     require(!c.disk.empty(), "--disk FILE is required");
     if (c.identity.empty()) c.identity = c.disk.parent_path() / "identity.uuid";
     for (auto* p : {&c.disk, &c.seed, &c.exchange, &c.identity}) {
@@ -346,7 +346,7 @@ void network_ensure(const Config& c) {
 void usage() {
     std::cout << "Usage: claudefucker {doctor|status|console|display|stop|destroy}\n"
                  "       claudefucker {xml|start} --disk FILE [--seed FILE] [--offline]\n"
-                 "                    [--wg-dir ABSOLUTE_DIRECTORY (default /etc/claudefucker)]\n"
+                 "                    [--net-dir ABSOLUTE_DIRECTORY (default /etc/claudefucker)]\n"
                  "                    [--identity FILE] [--exchange RAW] [--memory MiB] [--cpus N]\n"
                  "                    [--hardware-profile FILE] [--cpu-model MODEL] [--pci DDDD:BB:SS.F ...]\n"
                  "       claudefucker snapshots INSTANCE | snapshot INSTANCE NAME\n"
