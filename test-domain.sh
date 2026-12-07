@@ -48,7 +48,6 @@ for fixture in offline online alternate; do check_kvm_policy "$fixture"; done
 [[ $(get offline 'string(/domain/cpu/@mode)') == custom ]]
 [[ $(get offline 'string(/domain/cpu/model/@fallback)') == forbid ]]
 [[ $(get offline 'string(/domain/cpu/model)') == Haswell-noTSX ]]
-[[ $(get generic 'string(/domain/cpu/model)') == qemu64 ]]
 [[ $(get alternate 'count(/domain/devices/hostdev)') == 0 ]]
 [[ $(get alternate 'string(/domain/devices/interface/model/@type)') == e1000e ]]
 [[ $(get offline 'string(/domain/os/smbios/@mode)') == sysinfo ]]
@@ -77,6 +76,7 @@ done
 [[ $(get generic 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == Generic ]]
 [[ $(get generic 'string(/domain/sysinfo/bios/entry[@name="version"])') == A01 ]]
 [[ $(get generic 'string(/domain/sysinfo/system/entry[@name="product"])') == 'Development System' ]]
+[[ $(get generic 'string(/domain/cpu/model)') == qemu64 ]]
 "$cli" xml --disk 'disk&fixture.qcow2' --hardware-profile "$profiles/optiplex-9020.conf" > hardware.xml
 virt-xml-validate hardware.xml domain
 [[ $(get hardware 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == 'Dell Inc.' ]]
