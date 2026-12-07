@@ -351,16 +351,72 @@ printf '%b\n' \
   '  \033[1;38;2;56;189;248m╭────────────────────────────────────────────────────────────────────────╮\033[0m' \
   '  \033[1;38;2;56;189;248m│\033[0m\033[1;38;2;192;132;252m  [STEP 5/5] \033[0m\033[1;97m准备 Debian 12 基础镜像与 initial 基准实例\033[0m                 \033[1;38;2;56;189;248m│\033[0m' \
   '  \033[1;38;2;56;189;248m╰────────────────────────────────────────────────────────────────────────╯\033[0m'
+verify_debian_sha512() {
+  local file=$1 expected actual
+  info "正在获取 Debian 官方 SHA512SUMS 并校验镜像完整性..."
+  expected=$(curl -fsSL --max-time 15 "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS" 2>/dev/null | awk '$2=="debian-12-generic-amd64.qcow2"{print $1}')
+  if [[ -z $expected ]]; then
+    err "无法获取 Debian 官方 SHA512SUMS，请检查网络后重试。"
+    return 1
+  fi
+  actual=$(sha512sum -- "$file" | awk '{print $1}')
+  if [[ $actual != "$expected" ]]; then
+    err "SHA512 校验不通过！"
+    err "  本地文件: ${actual:0:32}..."
+    err "  官方最新: ${expected:0:32}..."
+    return 1
+  fi
+  ok "SHA512 哈希校验通过（与 Debian 官方 latest 完全一致）。"
+  return 0
+}
+
 mkdir -p "$script_dir/images"
 base_img="$script_dir/images/debian-12-generic-amd64.qcow2"
 if [[ ! -f $base_img ]]; then
   warn "未在 images/ 下找到 debian-12-generic-amd64.qcow2。"
-  if ask_yn "是否立即从 Debian 官方源下载 debian-12-generic-amd64.qcow2（约 420 MB）？" Y; then
-    curl -fL --progress-bar -o "$base_img" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
-    ok "基础镜像下载完成：$base_img"
-  else
-    warn "已跳过下载，请稍后自行下载放入 $base_img。"
-  fi
+  while [[ ! -f $base_img ]]; do
+    echo "请选择基础镜像获取方式："
+    echo "  1) 联网从 Debian 官方源下载（约 420 MB，自动校验 SHA512）"
+    echo "  2) 使用本地已有镜像文件（校验 SHA512 通过后直接复制，避免反复下载）"
+    read -rp "请输入选项 [1/2]: " img_mode
+    case $img_mode in
+      1)
+        info "开始下载 Debian 12 官方云镜像..."
+        if curl -fL --progress-bar -o "$base_img.part" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2" &&
+           verify_debian_sha512 "$base_img.part"; then
+          mv -f -- "$base_img.part" "$base_img"
+          ok "基础镜像下载并校验完成：$base_img"
+        else
+          rm -f -- "$base_img.part"
+          err "下载或哈希校验失败，请重试。"
+        fi
+        ;;
+      2)
+        while true; do
+          read -rp "请输入本地 debian-12-generic-amd64.qcow2 路径（输入 1 返回上一级）: " local_img
+          if [[ $local_img == 1 ]]; then
+            break
+          fi
+          local_img=${local_img/#\~/$HOME}
+          if [[ -z $local_img || ! -f $local_img ]]; then
+            err "找不到本地文件：${local_img:-<空>}，请重新输入（输入 1 返回）。"
+            continue
+          fi
+          if verify_debian_sha512 "$local_img"; then
+            info "校验通过，正在复制镜像到 $base_img ..."
+            cp --reflink=auto -- "$local_img" "$base_img"
+            ok "本地镜像已复制就绪：$base_img"
+            break
+          else
+            err "该文件未通过官方 SHA512 校验，已拒绝复制；请更换文件或输入 1 返回选择联网下载。"
+          fi
+        done
+        ;;
+      *)
+        err "无效输入，请输入 1 或 2。"
+        ;;
+    esac
+  done
 else
   ok "已存在基础镜像：$base_img"
 fi
