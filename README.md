@@ -19,7 +19,7 @@
 
 ### 一键交互式安装向导（推荐）
 
-本项目提供全简体中文交互式引导脚本 [install.sh](file:///home/friendships666/ClaudeFucker/install.sh)，自动完成依赖安装（含 `tigervnc`）、编译测试、`libvirt-qemu` 目录遍历权限配置、宿主机主网卡识别与 `/etc/claudefucker` WireGuard 出口引导配置：
+本项目提供全简体中文交互式引导脚本 [install.sh](file:///home/friendships666/ClaudeFucker/install.sh)，支持 **Arch/CachyOS、Debian/Ubuntu、Fedora/RHEL、openSUSE** 等主流 Linux。所有编译产物、磁盘与快照**仅保存在当前项目文件夹内，绝不污染系统全局状态**（不用时删掉项目文件夹即可卸载）。
 
 ```sh
 ./install.sh

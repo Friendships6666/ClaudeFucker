@@ -44,11 +44,19 @@ cat <<'BANNER'
 ========================================================================
    ClaudeFucker 交互式安装与配置向导（简体中文）
 ========================================================================
-本脚本将引导你完成以下配置，全程提供说明，无需手动记忆复杂命令：
-  1. 安装系统依赖（QEMU/KVM、libvirt、TigerVNC、WireGuard、nftables 等）
-  2. 编译 claudefucker 主程序并验证基础策略测试
-  3. 自动配置目录最小遍历权限（libvirt-qemu ACL，不破坏家目录隐私）
-  4. 检测宿主机主要网卡并引导配置本地 WireGuard 单一出口（/etc/claudefucker）
+【重要承诺：局部安装、零全局污染】
+  - 所有编译产物（build/）、虚拟机磁盘（images/）和快照（*.snapshots/）
+    全部只保存在当前项目文件夹内，绝不往 /usr/bin 或系统全局写入程序。
+  - 不会修改宿主机全局网络/防火墙配置；运行时创建的隔离网桥与命名空间
+    在关机清理后即消失；未来只需删除本文件夹即可完整卸载（仅可选的
+    WireGuard 凭据位于 /etc/claudefucker，也可随时一并删除）。
+
+本向导支持 Arch/CachyOS、Debian/Ubuntu、Fedora/RHEL、openSUSE 等主流 Linux，
+将引导你完成以下 5 步：
+  1. 自动识别发行版并安装所需依赖、启动 libvirt 服务
+  2. 编译 claudefucker 主程序并运行策略自检
+  3. 自动配置目录最小遍历权限（不破坏家目录隐私）
+  4. 识别宿主机主要网卡并引导配置 WireGuard 单一出口（/etc/claudefucker）
   5. 检查/准备 Debian 12 基础镜像与 initial 基准实例
 ========================================================================
 BANNER
@@ -82,6 +90,7 @@ cat <<'MSG'
 MSG
 
 if command -v pacman >/dev/null 2>&1; then
+  info "检测到 Arch / CachyOS 系发行版（pacman）"
   pkgs=(
     gcc cmake pkgconf libvirt libxml2 qemu-desktop cdrtools
     openssl acl dosfstools mtools tigervnc
@@ -93,15 +102,66 @@ if command -v pacman >/dev/null 2>&1; then
   else
     warn "已跳过依赖安装，请确保上述软件包均已存在。"
   fi
+elif command -v apt-get >/dev/null 2>&1; then
+  info "检测到 Debian / Ubuntu 系发行版（apt-get）"
+  pkgs=(
+    g++ cmake pkg-config libvirt-dev libxml2-dev qemu-system-x86
+    libvirt-daemon-system libvirt-clients genisoimage openssl acl
+    dosfstools mtools tigervnc-viewer nftables wireguard-tools
+    iproute2 jq socat
+  )
+  if ask_yn "是否使用 apt-get 自动安装/补齐以上依赖包？" Y; then
+    run_sudo apt-get update
+    run_sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+    ok "依赖包已全部就绪。"
+  else
+    warn "已跳过依赖安装，请确保上述软件包均已存在。"
+  fi
+elif command -v dnf >/dev/null 2>&1; then
+  info "检测到 Fedora / RHEL 系发行版（dnf）"
+  pkgs=(
+    gcc-c++ cmake pkgconf-pkg-config libvirt-devel libxml2-devel
+    qemu-kvm libvirt genisoimage openssl acl dosfstools mtools
+    tigervnc nftables wireguard-tools iproute jq socat
+  )
+  if ask_yn "是否使用 dnf 自动安装/补齐以上依赖包？" Y; then
+    run_sudo dnf install -y "${pkgs[@]}"
+    ok "依赖包已全部就绪。"
+  else
+    warn "已跳过依赖安装，请确保上述软件包均已存在。"
+  fi
+elif command -v zypper >/dev/null 2>&1; then
+  info "检测到 openSUSE 系发行版（zypper）"
+  pkgs=(
+    gcc-c++ cmake pkg-config libvirt-devel libxml2-devel
+    qemu-x86 libvirt mkisofs openssl acl dosfstools mtools
+    tigervnc nftables wireguard-tools iproute2 jq socat
+  )
+  if ask_yn "是否使用 zypper 自动安装/补齐以上依赖包？" Y; then
+    run_sudo zypper install -y "${pkgs[@]}"
+    ok "依赖包已全部就绪。"
+  else
+    warn "已跳过依赖安装，请确保上述软件包均已存在。"
+  fi
 else
-  warn "未检测到 pacman（当前非 Arch/CachyOS）。请手动安装上述等价软件包后继续。"
+  warn "未识别到 pacman / apt-get / dnf / zypper，请手动安装等价依赖包后继续。"
   ask_yn "确认已手动安装所需依赖并继续？" Y || exit 1
 fi
 
-info "正在确保 libvirt 守护套接字（virtqemud.socket）已启动..."
+info "正在确保 libvirt 服务已启动..."
 if command -v systemctl >/dev/null 2>&1; then
-  run_sudo systemctl enable --now virtqemud.socket
-  ok "virtqemud.socket 已运行。"
+  if systemctl list-unit-files virtqemud.socket >/dev/null 2>&1; then
+    run_sudo systemctl enable --now virtqemud.socket
+    ok "virtqemud.socket 已运行。"
+  elif systemctl list-unit-files libvirtd.socket >/dev/null 2>&1; then
+    run_sudo systemctl enable --now libvirtd.socket
+    ok "libvirtd.socket 已运行。"
+  elif systemctl list-unit-files libvirtd.service >/dev/null 2>&1; then
+    run_sudo systemctl enable --now libvirtd.service
+    ok "libvirtd.service 已运行。"
+  else
+    warn "未找到 virtqemud/libvirtd systemd 单元，请确认 libvirt 服务已启动。"
+  fi
 else
   warn "未检测到 systemctl，请确保 libvirtd/virtqemud 已手动启动。"
 fi
@@ -132,7 +192,14 @@ cat <<'MSG'
   QEMU 进程以 libvirt-qemu 用户运行，需要穿过项目父目录才能读取磁盘镜像。
   我们仅授予最精简的遍历权限（--x，不可列出目录内容），绝不把家目录设为全局可读。
 MSG
-if id -u libvirt-qemu >/dev/null 2>&1; then
+qemu_user=""
+for candidate in libvirt-qemu qemu; do
+  if id -u "$candidate" >/dev/null 2>&1; then
+    qemu_user=$candidate
+    break
+  fi
+done
+if [[ -n $qemu_user ]]; then
   acl_targets=()
   cur="$script_dir"
   while [[ $cur != / ]]; do
@@ -140,14 +207,14 @@ if id -u libvirt-qemu >/dev/null 2>&1; then
     cur=$(dirname -- "$cur")
   done
   for ((i=${#acl_targets[@]}-1; i>=0; i--)); do
-    run_sudo setfacl -m u:libvirt-qemu:--x "${acl_targets[$i]}"
+    run_sudo setfacl -m "u:$qemu_user:--x" "${acl_targets[$i]}"
   done
   if [[ -d "$script_dir/images" ]]; then
-    run_sudo setfacl -m u:libvirt-qemu:--x "$script_dir/images"
+    run_sudo setfacl -m "u:$qemu_user:--x" "$script_dir/images"
   fi
-  ok "已为父目录与项目目录配置 libvirt-qemu:--x 遍历权限。"
+  ok "已为父目录与项目目录配置 $qemu_user:--x 遍历权限。"
 else
-  warn "系统中暂无 libvirt-qemu 用户，已跳过 ACL 设置。"
+  warn "系统中暂无 libvirt-qemu/qemu 用户，已跳过 ACL 设置。"
 fi
 echo
 
@@ -269,7 +336,9 @@ elif [[ -f $base_img ]]; then
     else
       ./prepare-image.sh "$base_img" "$script_dir/images/local"
     fi
-    run_sudo setfacl -m u:libvirt-qemu:--x "$script_dir/images/local"
+    if [[ -n ${qemu_user:-} ]]; then
+      run_sudo setfacl -m "u:$qemu_user:--x" "$script_dir/images/local"
+    fi
     ok "基准实例 images/local 初始化完成！"
   fi
 fi
