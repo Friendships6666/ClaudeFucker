@@ -214,6 +214,8 @@ std::string xml(const Config& c) {
     auto* root = xmlNewNode(nullptr, BAD_CAST "domain");
     require(root != nullptr, "cannot allocate XML root");
     xmlDocSetRootElement(doc.get(), root);
+    auto* qemu_ns = xmlNewNs(root, BAD_CAST "http://libvirt.org/schemas/domain/qemu/1.0", BAD_CAST "qemu");
+    require(qemu_ns != nullptr, "cannot allocate XML namespace");
     attr(root, "type", "kvm");
     elem(root, "name", name);
     elem(root, "uuid", c.uuid);
@@ -307,6 +309,12 @@ std::string xml(const Config& c) {
     attr(elem(dev, "controller"), "type", "usb");
     auto usb = xmlLastElementChild(dev);
     attr(usb, "model", "ich9-ehci1");
+    auto usb_addr = elem(usb, "address");
+    attr(usb_addr, "type", "pci");
+    attr(usb_addr, "domain", "0x0000");
+    attr(usb_addr, "bus", "0x00");
+    attr(usb_addr, "slot", "0x04");
+    attr(usb_addr, "function", "0x0");
     if (c.online) {
         auto nic = elem(dev, "interface");
         attr(nic, "type", "bridge");
@@ -314,6 +322,12 @@ std::string xml(const Config& c) {
         attr(elem(nic, "source"), "bridge", "cf12br");
         attr(elem(nic, "target"), "dev", "cf12vm");
         attr(elem(nic, "model"), "type", "e1000e");
+        auto nic_addr = elem(nic, "address");
+        attr(nic_addr, "type", "pci");
+        attr(nic_addr, "domain", "0x0000");
+        attr(nic_addr, "bus", "0x00");
+        attr(nic_addr, "slot", "0x03");
+        attr(nic_addr, "function", "0x0");
     }
     for (const auto& addr : c.pci) {
         auto host = elem(dev, "hostdev");
@@ -325,6 +339,17 @@ std::string xml(const Config& c) {
         attr(p, "bus", "0x" + addr.substr(5, 2));
         attr(p, "slot", "0x" + addr.substr(8, 2));
         attr(p, "function", "0x" + addr.substr(11, 1));
+    }
+    if (c.cpu_model == "Haswell-noTSX") {
+        auto* qcmd = xmlNewChild(root, qemu_ns, BAD_CAST "commandline", nullptr);
+        require(qcmd != nullptr, "cannot allocate qemu:commandline");
+        auto qarg = [&](const char* v) {
+            auto* a = xmlNewChild(qcmd, qemu_ns, BAD_CAST "arg", nullptr);
+            require(a != nullptr, "cannot allocate qemu:arg");
+            attr(a, "value", v);
+        };
+        qarg("-global");
+        qarg("Haswell-noTSX-x86_64-cpu.model-id=Intel(R) Core(TM) i5-4570 CPU @ 3.20GHz");
     }
     xmlChar* bytes = nullptr;
     int size = 0;
