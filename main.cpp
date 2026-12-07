@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <charconv>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -343,7 +344,7 @@ void network_ensure(const Config& c) {
             "isolated network is not ready; start refused");
 }
 void usage() {
-    std::cout << "Usage: claudefucker {doctor|status|console|stop|destroy}\n"
+    std::cout << "Usage: claudefucker {doctor|status|console|display|stop|destroy}\n"
                  "       claudefucker {xml|start} --disk FILE [--seed FILE] [--offline]\n"
                  "                    [--wg-dir ABSOLUTE_DIRECTORY (default /etc/claudefucker)]\n"
                  "                    [--identity FILE] [--exchange RAW] [--memory MiB] [--cpus N]\n"
@@ -374,7 +375,7 @@ int main(int argc, char** argv) try {
         execl("/usr/bin/virsh", "virsh", "--connect", uri, "console", name, static_cast<char*>(nullptr));
         throw std::runtime_error("cannot execute virsh");
     }
-    require(cmd == "doctor" || cmd == "status" || cmd == "stop" || cmd == "destroy" || cmd == "start", "unknown command");
+    require(cmd == "doctor" || cmd == "status" || cmd == "display" || cmd == "stop" || cmd == "destroy" || cmd == "start", "unknown command");
     if (cmd == "start") check_pci(c.pci);
     virSetErrorFunc(nullptr, [](void*, virErrorPtr) {});
     std::unique_ptr<virConnect, decltype(&virConnectClose)> connection(virConnectOpen(uri), virConnectClose);
@@ -426,6 +427,55 @@ int main(int argc, char** argv) try {
     virt_check(bool(dom), "lookup VM");
     if (cmd == "stop") virt_check(virDomainShutdownFlags(dom.get(), VIR_DOMAIN_SHUTDOWN_ACPI_POWER_BTN) == 0, "send ACPI shutdown");
     if (cmd == "destroy") virt_check(virDomainDestroy(dom.get()) == 0, "force stop VM");
+    if (cmd == "display") {
+        require(geteuid() == 0, "display requires root to bridge the isolated network namespace");
+        require(fs::is_directory("/run/claudefucker-net"), "VM is offline; start without --offline to use display");
+        require(access("/usr/bin/vncviewer", X_OK) == 0, "vncviewer not found; install tigervnc");
+        constexpr auto sock = "/run/claudefucker-display.sock";
+        std::error_code ec;
+        fs::remove(sock, ec);
+        const pid_t bridge = fork();
+        require(bridge >= 0, "fork failed");
+        if (bridge == 0) {
+            execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "display", sock, static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        bool ready = false;
+        for (int i = 0; i < 40; ++i) {
+            int st = 0;
+            if (waitpid(bridge, &st, WNOHANG) == bridge) break;
+            if (fs::exists(sock, ec)) { ready = true; break; }
+            usleep(50000);
+        }
+        if (!ready) {
+            kill(bridge, SIGTERM);
+            waitpid(bridge, nullptr, 0);
+            throw std::runtime_error("display socket did not become ready");
+        }
+        const char* sudo_uid = std::getenv("SUDO_UID");
+        const char* sudo_gid = std::getenv("SUDO_GID");
+        uid_t uid = sudo_uid ? static_cast<uid_t>(std::strtoul(sudo_uid, nullptr, 10)) : 0;
+        gid_t gid = sudo_gid ? static_cast<gid_t>(std::strtoul(sudo_gid, nullptr, 10)) : 0;
+        if (uid != 0) (void)chown(sock, uid, gid);
+        const pid_t viewer = fork();
+        if (viewer == 0) {
+            if (uid != 0) {
+                if (setgid(gid) != 0 || setuid(uid) != 0) _exit(126);
+            }
+            execl("/usr/bin/vncviewer", "vncviewer", sock, static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        int viewer_status = 0;
+        if (viewer > 0) {
+            pid_t done;
+            do { done = waitpid(viewer, &viewer_status, 0); } while (done == -1 && errno == EINTR);
+        }
+        kill(bridge, SIGTERM);
+        waitpid(bridge, nullptr, 0);
+        fs::remove(sock, ec);
+        require(viewer > 0 && WIFEXITED(viewer_status) && WEXITSTATUS(viewer_status) == 0, "vncviewer failed");
+        return 0;
+    }
     if (cmd == "status") {
         int state = 0, reason = 0;
         const int result = virDomainGetState(dom.get(), &state, &reason, 0);
