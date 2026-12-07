@@ -13,7 +13,7 @@
 - **物理机信息隔离**：无 `virtiofs`/9p 宿主目录挂载、无剪贴板/USB 透传、无宿主机网卡或磁盘序列号暴露，仅提供串口控制台（`ttyS0`）与独立 FAT32 交换盘 `/exchange`。
 - **虚拟化特征抑制**：强制启用 KVM 隐藏（`kvm=off`）、清除 CPU `hypervisor` 标志位、关闭 `vmport` 与 `ps2`（`i8042`），禁用虚拟显卡和内存气球；存储采用 Intel AHCI SATA（`sda`/`sdb`）、网卡采用 Intel `e1000e`、USB 采用 `ich9-ehci1`，并完整填充 SMBIOS Type 0/1/2/3 字段（避免暴露默认的 `SeaBIOS`、`pc-q35-*`、`QEMU` 与 `virtio` 标识）。
 - **单一网络出口隔离**：在线模式通过宿主网桥 `cf12br` 连接独立网络命名空间 `cf12gw`，所有流量强制经由单一 WireGuard 接口 `cf12exit` 出网，并由 `nftables` 屏蔽私网、ULA 与链路本地地址；支持 `--offline` 完全断网启动。
-- **快照、基线与分支**：支持独立（无 backing file）快照、`净室` 基线指针、`fork` 克隆与基于 `mv --exchange` 的原子 `rollback`。
+- **快照、基线与分支**：支持独立（无 backing file）快照、`initial` 基线、`fork` 克隆与基于 `mv --exchange` 的原子 `rollback`。
 
 ## 构建与运行
 
@@ -76,7 +76,7 @@ sudo chmod 0600 /etc/claudefucker/exit.params
 - `exit.params` 为单行配置：`IPV4/CIDR IPV6/CIDR WEB_PORT`（例如 `10.20.30.2/32 fdc1:30::2/128 8080`）。可通过 `start --wg-dir ABSOLUTE_DIRECTORY` 指定其他目录。
 - 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机，再执行 `sudo ./network.sh down`。
 - **禁止外部端口打开客体 Web 服务**：宿主机与命名空间侧已彻底禁止入站访问客体 Web 端口（`network.sh web` 已禁用），避免物理机浏览器直接打开页面泄露指纹。
-- **实时像素流浏览器交互（VNC over Unix Socket）**：初始化镜像时可传入 `--with-browser`（需在线模式），首次启动会自动在客体内预装 `google-chrome-stable`、`xvfb`、`x11vnc` 与 `openbox` 并生成 `/usr/local/bin/start-display`（安装完成后可 `stop` → `snapshot` → `baseline` 固化为 `净室`）。使用时在客体串口执行 `start-display http://127.0.0.1:8080`，宿主机执行 `sudo ./network.sh display /absolute/private/path/display.sock` 后用 VNC 客户端连接该 Unix socket，即可实时交互且不暴露宿主机浏览器指纹。
+- **实时像素流浏览器交互（VNC over Unix Socket）**：初始化镜像时可传入 `--with-browser`（需在线模式），首次启动会自动在客体内预装 `google-chrome-stable`、`xvfb`、`x11vnc` 与 `openbox` 并生成 `/usr/local/bin/start-display`（安装完成后可 `stop` → `snapshot` → `baseline` 固化为 `initial`）。使用时在客体串口执行 `start-display http://127.0.0.1:8080`，宿主机执行 `sudo ./network.sh display /absolute/private/path/display.sock` 后用 VNC 客户端连接该 Unix socket，即可实时交互且不暴露宿主机浏览器指纹。
 
 ## 硬件档案
 
@@ -89,13 +89,13 @@ cp profiles/optiplex-9020.conf images/local/hardware.conf
 
 ## 快照、分支与回滚
 
-实例初始化时会自动创建 `initial` 快照并将 `净室` 基线指向它。变更操作需在虚拟机停止后以管理员权限执行：
+实例初始化时会自动创建 `initial` 基线快照。变更操作需在虚拟机停止后以管理员权限执行：
 
 ```sh
 ./build/claudefucker snapshots images/local
 sudo ./build/claudefucker snapshot images/local dev-v2
 sudo ./build/claudefucker baseline images/local dev-v2
-sudo ./build/claudefucker fork images/local 净室 images/experiment
+sudo ./build/claudefucker fork images/local initial images/experiment
 sudo ./build/claudefucker rollback images/local initial --yes
 ```
 

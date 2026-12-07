@@ -73,7 +73,7 @@ stop
 printf 'validated: host can export from the stopped exchange image\n'
 ./build/claudefucker snapshot "$work/offline" installed
 ./build/claudefucker baseline "$work/offline" installed
-./build/claudefucker fork "$work/offline" 净室 "$work/forked"
+./build/claudefucker fork "$work/offline" initial "$work/forked"
 setfacl -m u:libvirt-qemu:--x "$work/forked"
 start forked
 timeout 120 env CF_SMOKE_HARDWARE=optiplex python3 -u console-smoke.py offline "$work/dev.pass"

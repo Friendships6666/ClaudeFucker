@@ -46,22 +46,8 @@ ensure_store() {
     fi
     [[ -d $store && ! -L $store ]] || fail 'invalid snapshot store'
 }
-set_baseline() {
-    stage=$(mktemp -d -p "$store" .pointer.XXXXXXXX)
-    printf '%s\n' "$1" > "$stage/pointer"
-    if [[ $EUID == 0 ]]; then chown --reference="$instance" -- "$stage/pointer"; fi
-    sync -f -- "$stage/pointer"
-    mv -T -- "$stage/pointer" "$store/净室"
-    rmdir -- "$stage"
-    stage=
-    sync -f -- "$store"
-}
 resolve_snapshot() {
     local label=$1
-    if [[ $label == 净室 ]]; then
-        check_file "$store/净室"
-        label=$(< "$store/净室")
-    fi
     valid_name "$label" || fail 'invalid snapshot name'
     [[ -d $store && ! -L $store && -d $store/$label && ! -L $store/$label ]] || fail "snapshot not found: $label"
     source=$store/$label
@@ -78,9 +64,8 @@ case $operation in
     init-baseline|snapshot)
         if [[ $operation == init-baseline ]]; then [[ $# == 2 ]] || usage; label=initial
         else [[ $# == 3 ]] || usage; label=$3; fi
-        valid_name "$label" || fail 'invalid snapshot name (净室 is reserved)'
+        valid_name "$label" || fail 'invalid snapshot name'
         ensure_store
-        if [[ $operation == init-baseline ]]; then empty_target "$store/净室"; fi
         empty_target "$store/$label"
         stage=$(mktemp -d -p "$store" .stage.XXXXXXXX)
         copy_state "$instance" "$stage"
@@ -89,22 +74,29 @@ case $operation in
         mv -T --no-clobber -- "$stage" "$store/$label"
         [[ ! -e $stage ]] || fail 'snapshot destination appeared during commit'
         stage=
-        if [[ $operation == init-baseline ]]; then set_baseline "$label"; fi
         sync -f -- "$store"
         printf 'Snapshot: %s\n' "$label"
         ;;
     baseline)
-        [[ $# == 3 && $3 != 净室 ]] || usage
+        [[ $# == 3 && $3 != initial ]] || usage
         resolve_snapshot "$3"
-        set_baseline "$3"
-        printf '净室 -> %s\n' "$3"
+        stage=$(mktemp -d -p "$store" .baseline.XXXXXXXX)
+        copy_state "$source" "$stage"
+        chmod 0400 -- "$stage"/*
+        sync -f -- "$stage"
+        if [[ -d $store/initial && ! -L $store/initial ]]; then
+            mv -T --no-copy --exchange -- "$stage" "$store/initial"
+            rm -rf -- "$stage"
+        else
+            mv -T --no-clobber -- "$stage" "$store/initial"
+        fi
+        stage=
+        sync -f -- "$store"
+        printf 'Baseline: initial <- %s\n' "$3"
         ;;
     snapshots)
         [[ $# == 2 ]] || usage
         if [[ -d $store && ! -L $store ]]; then
-            if [[ -f $store/净室 && ! -L $store/净室 ]]; then
-                printf '净室 -> %s\n' "$(< "$store/净室")"
-            fi
             for directory in "$store"/*; do
                 if [[ -d $directory && ! -L $directory ]]; then printf '%s\n' "${directory##*/}"; fi
             done
