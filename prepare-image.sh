@@ -133,6 +133,7 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
       '    EOF' \
       '    chmod 0755 /usr/local/bin/start-display'
   fi
+  printf '%s\n' '  - [sh, -c, "chmod 0600 /var/log/cloud-init*.log 2>/dev/null || true"]'
 } > "$work/user-data"
 unset dev_hash admin_hash
 if $online; then

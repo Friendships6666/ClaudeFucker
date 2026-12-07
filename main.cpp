@@ -65,7 +65,7 @@ struct Config {
     fs::path wg_dir = "/etc/claudefucker";
     std::string uuid, mac, serial, board_serial, chassis_serial, disk_serial, exchange_serial;
     std::string ipv4_guest, ipv4_gw, ipv6_guest, ipv6_gw;
-    std::string cpu_model = "qemu64";
+    std::string cpu_model = "Haswell-noTSX";
     std::string manufacturer = "Dell Inc.", product = "OptiPlex 9020";
     unsigned memory = 4096, cpus = 4;
     bool online = true;
@@ -283,8 +283,13 @@ std::string xml(const Config& c) {
         auto target = elem(d, "target");
         attr(target, "dev", cd ? "sdc" : exchange ? "sdb" : "sda");
         attr(target, "bus", "sata");
-        if (cd) elem(d, "readonly");
-        else elem(d, "serial", exchange ? c.exchange_serial : c.disk_serial);
+        if (cd) {
+            elem(d, "readonly");
+            elem(d, "product", "HL-DT-ST DVD-ROM");
+        } else {
+            elem(d, "serial", exchange ? c.exchange_serial : c.disk_serial);
+            elem(d, "product", exchange ? "Samsung SSD 860" : "WDC WD5000AAKX");
+        }
     };
     disk(c.disk, false);
     if (!c.exchange.empty()) disk(c.exchange, false, true);
