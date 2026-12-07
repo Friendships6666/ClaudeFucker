@@ -462,7 +462,9 @@ int main(int argc, char** argv) try {
             if (uid != 0) {
                 if (setgid(gid) != 0 || setuid(uid) != 0) _exit(126);
             }
-            execl("/usr/bin/vncviewer", "vncviewer", sock, static_cast<char*>(nullptr));
+            execl("/usr/bin/vncviewer", "vncviewer",
+                  "SendClipboard=0", "SendPrimary=0", "SetPrimary=0", "AcceptClipboard=1",
+                  sock, static_cast<char*>(nullptr));
             _exit(127);
         }
         int viewer_status = 0;

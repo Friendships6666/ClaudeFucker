@@ -129,7 +129,7 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
       '    export DISPLAY=:99' \
       '    openbox >/tmp/openbox.log 2>&1 &' \
       '    google-chrome --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "$url" >/tmp/chrome.log 2>&1 &' \
-      '    exec x11vnc -display :99 -listen "$ip" -rfbport 5900 -forever -shared -noshm -nopw -quiet' \
+      '    exec x11vnc -display :99 -listen "$ip" -rfbport 5900 -forever -shared -noshm -nopw -noprimary -quiet' \
       '    EOF' \
       '    chmod 0755 /usr/local/bin/start-display'
   fi
