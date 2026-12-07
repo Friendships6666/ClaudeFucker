@@ -214,6 +214,44 @@ case ${1:-} in
     exec 9>&-
     exec socat "UNIX-LISTEN:$2,fork,mode=0600" "TCP4:$ipv4_guest:5900,connect-timeout=5"
     ;;
+  paste)
+    [[ $# == 1 ]] || fail 'usage: network.sh paste < text'
+    verify
+    ipv4_guest=$(<"$state/ipv4.guest")
+    exec 9>&-
+    exec python3 - "$ipv4_guest" <<'PY'
+import socket, struct, sys
+
+host = sys.argv[1]
+text = sys.stdin.buffer.read(1048576)
+if not text:
+    sys.exit(0)
+# RFB ClientCutText (type 6) carries Latin-1 or UTF-8 bytes
+with socket.create_connection((host, 5900), timeout=5) as s:
+    ver = s.recv(12)
+    if not ver.startswith(b'RFB '):
+        raise SystemExit('paste: guest VNC server not ready (run start-display first)')
+    s.sendall(b'RFB 003.008\n')
+    n_types = s.recv(1)[0]
+    types = s.recv(n_types)
+    if 1 not in types:
+        raise SystemExit('paste: VNC server requires unsupported auth')
+    s.sendall(b'\x01')
+    if struct.unpack('!I', s.recv(4))[0] != 0:
+        raise SystemExit('paste: VNC auth failed')
+    s.sendall(b'\x01')  # shared=1
+    hdr = s.recv(24)
+    name_len = struct.unpack('!I', hdr[20:24])[0]
+    if name_len:
+        s.recv(name_len)
+    s.sendall(struct.pack('!BBBB I', 6, 0, 0, 0, len(text)) + text)
+    s.settimeout(0.2)
+    try:
+        s.recv(64)
+    except TimeoutError:
+        pass
+PY
+    ;;
   down)
     [[ $# == 1 && -d $state ]] || fail 'no project network state to clean up'
     assert_unused

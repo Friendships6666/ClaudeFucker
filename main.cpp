@@ -344,7 +344,7 @@ void network_ensure(const Config& c) {
             "isolated network is not ready; start refused");
 }
 void usage() {
-    std::cout << "Usage: claudefucker {doctor|status|console|display|stop|destroy}\n"
+    std::cout << "Usage: claudefucker {doctor|status|console|display|paste|stop|destroy}\n"
                  "       claudefucker {xml|start} --disk FILE [--seed FILE] [--offline]\n"
                  "                    [--net-dir ABSOLUTE_DIRECTORY (default /etc/claudefucker)]\n"
                  "                    [--identity FILE] [--exchange RAW] [--memory MiB] [--cpus N]\n"
@@ -375,7 +375,7 @@ int main(int argc, char** argv) try {
         execl("/usr/bin/virsh", "virsh", "--connect", uri, "console", name, static_cast<char*>(nullptr));
         throw std::runtime_error("cannot execute virsh");
     }
-    require(cmd == "doctor" || cmd == "status" || cmd == "display" || cmd == "stop" || cmd == "destroy" || cmd == "start", "unknown command");
+    require(cmd == "doctor" || cmd == "status" || cmd == "display" || cmd == "paste" || cmd == "stop" || cmd == "destroy" || cmd == "start", "unknown command");
     if (cmd == "start") check_pci(c.pci);
     virSetErrorFunc(nullptr, [](void*, virErrorPtr) {});
     std::unique_ptr<virConnect, decltype(&virConnectClose)> connection(virConnectOpen(uri), virConnectClose);
@@ -427,6 +427,12 @@ int main(int argc, char** argv) try {
     virt_check(bool(dom), "lookup VM");
     if (cmd == "stop") virt_check(virDomainShutdownFlags(dom.get(), VIR_DOMAIN_SHUTDOWN_ACPI_POWER_BTN) == 0, "send ACPI shutdown");
     if (cmd == "destroy") virt_check(virDomainDestroy(dom.get()) == 0, "force stop VM");
+    if (cmd == "paste") {
+        require(geteuid() == 0, "paste requires root to reach the isolated display bridge");
+        require(fs::is_directory("/run/claudefucker-net"), "VM is offline");
+        execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "paste", static_cast<char*>(nullptr));
+        throw std::runtime_error("cannot execute paste helper");
+    }
     if (cmd == "display") {
         require(geteuid() == 0, "display requires root to bridge the isolated network namespace");
         require(fs::is_directory("/run/claudefucker-net"), "VM is offline; start without --offline to use display");
