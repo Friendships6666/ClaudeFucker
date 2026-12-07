@@ -211,7 +211,7 @@ if [[ ! -f "$script_dir/CMakeLists.txt" ]]; then
   info "当前目录未检测到源码，正在从 GitHub 自动拉取 ClaudeFucker 最新源码..."
   tmp_tar=$(mktemp)
   curl -fL --progress-bar -o "$tmp_tar" "https://github.com/Friendships6666/ClaudeFucker/archive/refs/heads/main.tar.gz"
-  tar -xzf "$tmp_tar" -C "$script_dir" --strip-components=1 --keep-old-files
+  tar -xzf "$tmp_tar" -C "$script_dir" --strip-components=1 --exclude='*/install.sh'
   rm -f "$tmp_tar"
   chmod +x "$script_dir"/*.sh 2>/dev/null || true
   ok "源码已拉取到当前目录：$script_dir"
