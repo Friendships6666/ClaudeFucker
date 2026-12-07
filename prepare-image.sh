@@ -91,7 +91,13 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
   if $browser; then
     printf '%s\n' \
       '  - [apt-get, update]' \
-      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, chromium]' \
+      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates]' \
+      '  - |' \
+      '    install -d -m 0755 /etc/apt/keyrings' \
+      '    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg' \
+      "    printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\\n' > /etc/apt/sources.list.d/google-chrome.list" \
+      '    apt-get update' \
+      '    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends google-chrome-stable' \
       '  - |' \
       "    cat <<'EOF' > /usr/local/bin/start-display" \
       '    #!/usr/bin/bash' \
@@ -104,7 +110,7 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
       '    sleep 1' \
       '    export DISPLAY=:99' \
       '    openbox >/tmp/openbox.log 2>&1 &' \
-      '    chromium --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "$url" >/tmp/chromium.log 2>&1 &' \
+      '    google-chrome --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "$url" >/tmp/chrome.log 2>&1 &' \
       '    exec x11vnc -display :99 -listen "$ip" -rfbport 5900 -forever -shared -noshm -nopw -quiet' \
       '    EOF' \
       '    chmod 0755 /usr/local/bin/start-display'

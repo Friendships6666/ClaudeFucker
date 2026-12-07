@@ -76,7 +76,7 @@ sudo chmod 0600 /etc/claudefucker/exit.params
 - `exit.params` 为单行配置：`IPV4/CIDR IPV6/CIDR WEB_PORT`（例如 `10.20.30.2/32 fdc1:30::2/128 8080`）。可通过 `start --wg-dir ABSOLUTE_DIRECTORY` 指定其他目录。
 - 若无需联网，直接传入 `start --offline`（不挂载任何虚拟网卡）。如需清理已有网络命名空间/网桥，先停止虚拟机，再执行 `sudo ./network.sh down`。
 - **禁止外部端口打开客体 Web 服务**：宿主机与命名空间侧已彻底禁止入站访问客体 Web 端口（`network.sh web` 已禁用），避免物理机浏览器直接打开页面泄露指纹。
-- **实时像素流浏览器交互（VNC over Unix Socket）**：初始化镜像时可传入 `--with-browser`（需在线模式），首次启动会自动在客体内预装 `chromium`、`xvfb`、`x11vnc` 与 `openbox` 并生成 `/usr/local/bin/start-display`（安装完成后可 `stop` → `snapshot` → `baseline` 固化为 `净室`）。使用时在客体串口执行 `start-display http://127.0.0.1:8080`，宿主机执行 `sudo ./network.sh display /absolute/private/path/display.sock` 后用 VNC 客户端连接该 Unix socket，即可实时交互且不暴露宿主机浏览器指纹。
+- **实时像素流浏览器交互（VNC over Unix Socket）**：初始化镜像时可传入 `--with-browser`（需在线模式），首次启动会自动在客体内预装 `google-chrome-stable`、`xvfb`、`x11vnc` 与 `openbox` 并生成 `/usr/local/bin/start-display`（安装完成后可 `stop` → `snapshot` → `baseline` 固化为 `净室`）。使用时在客体串口执行 `start-display http://127.0.0.1:8080`，宿主机执行 `sudo ./network.sh display /absolute/private/path/display.sock` 后用 VNC 客户端连接该 Unix socket，即可实时交互且不暴露宿主机浏览器指纹。
 
 ## 硬件档案
 
