@@ -180,7 +180,7 @@ case ${1:-} in
 
     sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
     ip link add "$br" type bridge stp_state 0 mcast_snooping 0
-    ip link set "$br" mtu 1280
+    ip link set "$br" mtu 1500
     ip -4 addr add "$ipv4_gw/24" dev "$br"
     ip -6 addr add "$ipv6_gw/64" dev "$br" nodad
     ip link set "$br" up
