@@ -17,7 +17,17 @@
 
 ## 构建与运行
 
-### 1. 安装依赖并启动 libvirt
+### 一键交互式安装向导（推荐）
+
+本项目提供全简体中文交互式引导脚本 [install.sh](file:///home/friendships666/ClaudeFucker/install.sh)，自动完成依赖安装（含 `tigervnc`）、编译测试、`libvirt-qemu` 目录遍历权限配置、宿主机主网卡识别与 `/etc/claudefucker` WireGuard 出口引导配置：
+
+```sh
+./install.sh
+```
+
+### 手动安装步骤
+
+#### 1. 安装依赖并启动 libvirt
 
 ```sh
 sudo pacman -S --needed gcc cmake pkgconf libvirt libxml2 qemu-desktop cdrtools openssl acl dosfstools mtools tigervnc
