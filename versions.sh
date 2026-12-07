@@ -3,7 +3,7 @@ set -euo pipefail
 export PATH=/usr/sbin:/usr/bin
 umask 077
 fail() { printf 'versions: %s\n' "$*" >&2; exit 1; }
-usage() { fail 'snapshot INSTANCE NAME | snapshots INSTANCE | baseline INSTANCE SNAPSHOT | fork INSTANCE SNAPSHOT NEW_INSTANCE | rollback INSTANCE SNAPSHOT --yes'; }
+usage() { fail 'snapshot INSTANCE NAME | snapshots INSTANCE | baseline INSTANCE SNAPSHOT --developer-modify-initial | fork INSTANCE SNAPSHOT NEW_INSTANCE | rollback INSTANCE SNAPSHOT --yes'; }
 [[ $# -ge 2 ]] || usage
 operation=$1
 [[ -d $2 && ! -L $2 ]] || fail 'expected an instance directory'
@@ -78,7 +78,17 @@ case $operation in
         printf 'Snapshot: %s\n' "$label"
         ;;
     baseline)
-        [[ $# == 3 && $3 != initial ]] || usage
+        [[ ($# == 3 || $# == 4) && $3 != initial ]] || usage
+        cat >&2 <<'WARN'
+[警告] ========================================================================
+[警告] initial 为经过特定调制的默认基准净室快照（已锁定英文/UTC、去特征、预装 Chrome 与开发环境）！
+[警告] 此基准默认不可修改！正常使用请通过 `fork <实例> initial <新实例>` 从 initial 实例化。
+[警告] 随意修改 initial 可能破坏防指纹隔离、网络策略或预装环境一致性！
+[警告] ========================================================================
+WARN
+        if [[ $# != 4 || $4 != --developer-modify-initial ]]; then
+            fail '仅限项目开发者才允许修改 initial；如确需修改，请显式附加 --developer-modify-initial'
+        fi
         resolve_snapshot "$3"
         stage=$(mktemp -d -p "$store" .baseline.XXXXXXXX)
         copy_state "$source" "$stage"

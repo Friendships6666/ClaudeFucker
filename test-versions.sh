@@ -21,7 +21,8 @@ cp profiles/optiplex-9020.conf "$live/hardware.conf"
 "$cli" snapshot "$live" upgraded
 if "$cli" snapshot "$live" upgraded; then exit 1; fi
 if "$cli" snapshot "$live" ../outside; then exit 1; fi
-"$cli" baseline "$live" upgraded
+if "$cli" baseline "$live" upgraded; then exit 1; fi
+"$cli" baseline "$live" upgraded --developer-modify-initial
 "$cli" snapshots "$live" | grep -Fx 'initial'
 "$cli" fork "$live" initial "$root/experiment"
 branch=$root/experiment

@@ -89,13 +89,12 @@ cp profiles/optiplex-9020.conf images/local/hardware.conf
 
 ## 快照、分支与回滚
 
-实例初始化时会自动创建 `initial` 基线快照。变更操作需在虚拟机停止后以管理员权限执行：
+实例初始化时会自动创建 `initial` 基准快照。**`initial` 默认不可修改**，日常请通过 `fork` 从 `initial` 实例化新虚拟机使用；仅项目开发者在显式确认风险后才可使用 `--developer-modify-initial` 覆盖 `initial`：
 
 ```sh
 ./build/claudefucker snapshots images/local
+sudo ./build/claudefucker fork images/local initial images/work1
 sudo ./build/claudefucker snapshot images/local dev-v2
-sudo ./build/claudefucker baseline images/local dev-v2
-sudo ./build/claudefucker fork images/local initial images/experiment
 sudo ./build/claudefucker rollback images/local initial --yes
 ```
 
