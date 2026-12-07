@@ -17,12 +17,16 @@
 
 ## 构建与运行
 
-### 一键交互式安装向导（推荐）
+### 一键交互式安装向导（支持单文件安装，推荐）
 
 本项目提供全简体中文交互式引导脚本 [install.sh](file:///home/friendships666/ClaudeFucker/install.sh)，支持 **Arch/CachyOS、Debian/Ubuntu、Fedora/RHEL、openSUSE** 等主流 Linux。所有编译产物、磁盘与快照**仅保存在当前项目文件夹内，绝不污染系统全局状态**（不用时删掉项目文件夹即可卸载）。
 
+即使空目录里**只下载这一个 `install.sh` 文件**，它也会自动拉取源码并完成全套安装与配置：
+
 ```sh
-./install.sh
+mkdir ClaudeFucker && cd ClaudeFucker
+curl -fsSL https://raw.githubusercontent.com/Friendships6666/ClaudeFucker/main/install.sh -o install.sh
+chmod +x install.sh && ./install.sh
 ```
 
 ### 手动安装步骤

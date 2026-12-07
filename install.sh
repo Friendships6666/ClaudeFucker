@@ -113,7 +113,7 @@ if command -v pacman >/dev/null 2>&1; then
   pkgs=(
     gcc cmake pkgconf libvirt libxml2 qemu-desktop cdrtools
     openssl acl dosfstools mtools tigervnc
-    nftables wireguard-tools iproute2 jq socat
+    nftables wireguard-tools iproute2 jq socat curl tar
   )
   missing=()
   for p in "${pkgs[@]}"; do
@@ -141,7 +141,7 @@ elif command -v apt-get >/dev/null 2>&1; then
     g++ cmake pkg-config libvirt-dev libxml2-dev qemu-system-x86
     libvirt-daemon-system libvirt-clients genisoimage openssl acl
     dosfstools mtools tigervnc-viewer nftables wireguard-tools
-    iproute2 jq socat
+    iproute2 jq socat curl tar
   )
   if ask_yn "是否使用 apt-get 自动安装/补齐以上依赖包？" Y; then
     run_sudo apt-get update
@@ -155,7 +155,7 @@ elif command -v dnf >/dev/null 2>&1; then
   pkgs=(
     gcc-c++ cmake pkgconf-pkg-config libvirt-devel libxml2-devel
     qemu-kvm libvirt genisoimage openssl acl dosfstools mtools
-    tigervnc nftables wireguard-tools iproute jq socat
+    tigervnc nftables wireguard-tools iproute jq socat curl tar
   )
   if ask_yn "是否使用 dnf 自动安装/补齐以上依赖包？" Y; then
     run_sudo dnf install -y "${pkgs[@]}"
@@ -168,7 +168,7 @@ elif command -v zypper >/dev/null 2>&1; then
   pkgs=(
     gcc-c++ cmake pkg-config libvirt-devel libxml2-devel
     qemu-x86 libvirt mkisofs openssl acl dosfstools mtools
-    tigervnc nftables wireguard-tools iproute2 jq socat
+    tigervnc nftables wireguard-tools iproute2 jq socat curl tar
   )
   if ask_yn "是否使用 zypper 自动安装/补齐以上依赖包？" Y; then
     run_sudo zypper install -y "${pkgs[@]}"
@@ -207,6 +207,16 @@ printf '%b\n' \
   '  \033[1;38;2;56;189;248m╭────────────────────────────────────────────────────────────────────────╮\033[0m' \
   '  \033[1;38;2;56;189;248m│\033[0m\033[1;38;2;192;132;252m  [STEP 2/5] \033[0m\033[1;97m编译主程序并执行策略自检\033[0m                                   \033[1;38;2;56;189;248m│\033[0m' \
   '  \033[1;38;2;56;189;248m╰────────────────────────────────────────────────────────────────────────╯\033[0m'
+if [[ ! -f "$script_dir/CMakeLists.txt" ]]; then
+  info "当前目录未检测到源码，正在从 GitHub 自动拉取 ClaudeFucker 最新源码..."
+  tmp_tar=$(mktemp)
+  curl -fL --progress-bar -o "$tmp_tar" "https://github.com/Friendships6666/ClaudeFucker/archive/refs/heads/main.tar.gz"
+  tar -xzf "$tmp_tar" -C "$script_dir" --strip-components=1 --keep-old-files
+  rm -f "$tmp_tar"
+  chmod +x "$script_dir"/*.sh 2>/dev/null || true
+  ok "源码已拉取到当前目录：$script_dir"
+fi
+
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
