@@ -424,17 +424,12 @@ fi
 if [[ -d "$script_dir/images/local" ]]; then
   ok "已存在基准实例目录 images/local（可通过 ./build/claudefucker snapshots images/local 查看）。"
 elif [[ -f $base_img ]]; then
-  if ask_yn "是否现在初始化基准实例 images/local（建议启用 Chrome 像素流支持）？" Y; then
-    if [[ -f /etc/claudefucker/exit.iface ]] && ask_yn "初始化时是否附加 --with-browser（首次开机自动安装 Chrome 与像素流）？" Y; then
-      ./prepare-image.sh "$base_img" "$script_dir/images/local" --with-browser
-    else
-      ./prepare-image.sh "$base_img" "$script_dir/images/local"
-    fi
-    if [[ -n ${qemu_user:-} ]]; then
-      run_sudo setfacl -m "u:$qemu_user:--x" "$script_dir/images/local"
-    fi
-    ok "基准实例 images/local 初始化完成！"
+  info "正在初始化基准实例 images/local（默认预装 Chrome 与像素流显示支持）..."
+  ./prepare-image.sh "$base_img" "$script_dir/images/local" --with-browser
+  if [[ -n ${qemu_user:-} ]]; then
+    run_sudo setfacl -m "u:$qemu_user:--x" "$script_dir/images/local"
   fi
+  ok "基准实例 images/local 初始化完成！"
 fi
 
 echo
