@@ -11,7 +11,7 @@
 ## 核心特性
 
 - **物理机信息隔离**：无 `virtiofs`/9p 宿主目录挂载、无剪贴板/USB 透传、无宿主机网卡或磁盘序列号暴露，仅提供串口控制台（`ttyS0`）与独立 FAT32 交换盘 `/exchange`。
-- **虚拟化特征抑制**：强制启用 KVM 隐藏（`kvm=off`）、清除 CPU `hypervisor` 标志位、关闭 `vmport` 与 `ps2`（`i8042`），禁用虚拟显卡、内存气球和 USB 控制器，并完整填充 SMBIOS Type 0/1/2/3 字段（避免暴露默认的 `SeaBIOS`、`pc-q35-*` 和 `QEMU` 标识）。
+- **虚拟化特征抑制**：强制启用 KVM 隐藏（`kvm=off`）、清除 CPU `hypervisor` 标志位、关闭 `vmport` 与 `ps2`（`i8042`），禁用虚拟显卡和内存气球；存储采用 Intel AHCI SATA（`sda`/`sdb`）、网卡采用 Intel `e1000e`、USB 采用 `ich9-ehci1`，并完整填充 SMBIOS Type 0/1/2/3 字段（避免暴露默认的 `SeaBIOS`、`pc-q35-*`、`QEMU` 与 `virtio` 标识）。
 - **单一网络出口隔离**：在线模式通过宿主网桥 `cf12br` 连接独立网络命名空间 `cf12gw`，所有流量强制经由单一 WireGuard 接口 `cf12exit` 出网，并由 `nftables` 屏蔽私网、ULA 与链路本地地址；支持 `--offline` 完全断网启动。
 - **快照、基线与分支**：支持独立（无 backing file）快照、`净室` 基线指针、`fork` 克隆与基于 `mv --exchange` 的原子 `rollback`。
 
@@ -63,7 +63,7 @@ mcopy -i images/local/exchange.raw ::output.txt ./output.txt
 
 ## 单一网络出口（WireGuard）
 
-默认以联网模式启动（客体固定使用唯一 virtio 网卡 `eth0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
+默认以联网模式启动（客体固定使用唯一 Intel `e1000e` 网卡 `eth0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
 
 ```sh
 sudo install -d -o root -g root -m 0700 /etc/claudefucker

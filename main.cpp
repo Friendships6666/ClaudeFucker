@@ -280,8 +280,8 @@ std::string xml(const Config& c) {
         attr(driver, "type", (cd || exchange) ? "raw" : "qcow2");
         attr(elem(d, "source"), "file", path.string());
         auto target = elem(d, "target");
-        attr(target, "dev", cd ? "sda" : exchange ? "vdb" : "vda");
-        attr(target, "bus", cd ? "sata" : "virtio");
+        attr(target, "dev", cd ? "sdc" : exchange ? "sdb" : "sda");
+        attr(target, "bus", "sata");
         if (cd) elem(d, "readonly");
         else elem(d, "serial", exchange ? c.exchange_serial : c.disk_serial);
     };
@@ -300,14 +300,14 @@ std::string xml(const Config& c) {
     attr(elem(dev, "memballoon"), "model", "none");
     attr(elem(dev, "controller"), "type", "usb");
     auto usb = xmlLastElementChild(dev);
-    attr(usb, "model", "none");
+    attr(usb, "model", "ich9-ehci1");
     if (c.online) {
         auto nic = elem(dev, "interface");
         attr(nic, "type", "bridge");
         attr(elem(nic, "mac"), "address", c.mac);
         attr(elem(nic, "source"), "bridge", "cf12br");
         attr(elem(nic, "target"), "dev", "cf12vm");
-        attr(elem(nic, "model"), "type", "virtio");
+        attr(elem(nic, "model"), "type", "e1000e");
     }
     for (const auto& addr : c.pci) {
         auto host = elem(dev, "hostdev");

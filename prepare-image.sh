@@ -83,8 +83,8 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
     "    printf 'LANG=en_US.UTF-8\\nLC_ALL=en_US.UTF-8\\nTZ=UTC\\n' >> /etc/environment" \
     '  - |' \
     '    install -d -m 0755 /exchange' \
-    "    printf '/dev/disk/by-id/virtio-$ex_serial /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
-    "    if [ -b /dev/disk/by-id/virtio-$ex_serial ]; then mount /exchange; fi"
+    "    printf 'LABEL=DATA /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
+    "    if [ -e /dev/disk/by-label/DATA ]; then mount /exchange; fi"
 } > "$work/user-data"
 unset dev_hash admin_hash
 if $online; then

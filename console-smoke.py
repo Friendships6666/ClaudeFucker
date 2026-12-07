@@ -75,10 +75,10 @@ def run(mode, password_file, admin_file=None):
               f'{{ grep -qw kvm-clock {clocksource}; test "$?" = 1; }}')
         check('no guest PS/2 serial input ports',
               "! compgen -G '/sys/bus/serio/devices/serio*' >/dev/null")
-        check('ACPI PCIe root and virtio disks',
+        check('ACPI PCIe root and SATA disks',
               "compgen -G '/sys/bus/acpi/devices/PNP0A08:*' >/dev/null && "
-              'test "$(basename "$(readlink /sys/block/vda/device/driver)")" = virtio_blk && '
-              'test "$(basename "$(readlink /sys/block/vdb/device/driver)")" = virtio_blk')
+              'test "$(basename "$(readlink /sys/block/sda/device/driver)")" = sd && '
+              'test "$(basename "$(readlink /sys/block/sdb/device/driver)")" = sd')
         check('no guest PCI display device',
               'for class in /sys/bus/pci/devices/*/class; do '
               'case "$(cat "$class")" in 0x03*) exit 1;; esac; done')
