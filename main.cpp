@@ -63,6 +63,7 @@ struct Config {
     fs::path disk, seed, exchange, identity, hardware;
     fs::path wg_dir = "/etc/claudefucker";
     std::string uuid, mac, serial, board_serial, chassis_serial, disk_serial, exchange_serial;
+    std::string ipv4_guest, ipv4_gw, ipv6_guest, ipv6_gw;
     std::string cpu_model = "qemu64";
     std::string manufacturer = "Dell Inc.", product = "OptiPlex 9020";
     unsigned memory = 4096, cpus = 4;
@@ -152,6 +153,13 @@ Config parse(int argc, char** argv) {
     c.chassis_serial = hex.substr(20, 12);
     c.disk_serial = hex.substr(4, 16);
     c.exchange_serial = hex.substr(8, 16);
+    const auto octet3 = 1U + (static_cast<unsigned>(std::stoul(hex.substr(0, 2), nullptr, 16)) % 250U);
+    const auto host = 10U + (static_cast<unsigned>(std::stoul(hex.substr(2, 2), nullptr, 16)) % 230U);
+    c.ipv4_gw = "192.168." + std::to_string(octet3) + ".1";
+    c.ipv4_guest = "192.168." + std::to_string(octet3) + "." + std::to_string(host);
+    const std::string p6 = "fd" + hex.substr(4, 2) + ":" + hex.substr(6, 4) + ":" + hex.substr(10, 4);
+    c.ipv6_gw = p6 + "::1";
+    c.ipv6_guest = p6 + "::1" + hex.substr(14, 3);
     if (!seen.contains("--hardware-profile")) {
         const auto local = c.disk.parent_path() / "hardware.conf";
         if (fs::exists(local) || fs::is_symlink(local)) c.hardware = local;
@@ -215,24 +223,24 @@ std::string xml(const Config& c) {
     };
     auto bios = elem(info, "bios");
     entry(bios, "vendor", c.manufacturer);
-    entry(bios, "version", "1.0");
-    entry(bios, "date", "01/01/2024");
+    const bool dell_optiplex = (c.manufacturer == "Dell Inc." && c.product == "OptiPlex 9020");
+    entry(bios, "version", dell_optiplex ? "A25" : "A01");
+    entry(bios, "date", dell_optiplex ? "10/24/2018" : "06/15/2021");
     auto system = elem(info, "system");
     entry(system, "manufacturer", c.manufacturer);
     entry(system, "product", c.product);
-    entry(system, "version", "1.0");
+    entry(system, "version", dell_optiplex ? "01" : "1.0");
     entry(system, "serial", c.serial);
     entry(system, "uuid", c.uuid);
-    entry(system, "sku", "Default");
-    entry(system, "family", "Desktop");
+    entry(system, "family", dell_optiplex ? "OptiPlex" : "Desktop");
     auto board = elem(info, "baseBoard");
     entry(board, "manufacturer", c.manufacturer);
     entry(board, "product", c.product);
-    entry(board, "version", "1.0");
+    entry(board, "version", dell_optiplex ? "A00" : "1.0");
     entry(board, "serial", c.board_serial);
     auto chassis = elem(info, "chassis");
     entry(chassis, "manufacturer", c.manufacturer);
-    entry(chassis, "version", "1.0");
+    entry(chassis, "version", dell_optiplex ? "00" : "1.0");
     entry(chassis, "serial", c.chassis_serial);
     attr(elem(root, "memory", std::to_string(c.memory)), "unit", "MiB");
     elem(root, "vcpu", std::to_string(c.cpus));
@@ -323,7 +331,9 @@ void network_ensure(const Config& c) {
     const pid_t child = fork();
     require(child >= 0, "fork failed");
     if (child == 0) {
-        execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "ensure", c.wg_dir.c_str(), c.mac.c_str(), static_cast<char*>(nullptr));
+        execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "ensure", c.wg_dir.c_str(), c.mac.c_str(),
+              c.ipv4_guest.c_str(), c.ipv4_gw.c_str(), c.ipv6_guest.c_str(), c.ipv6_gw.c_str(),
+              static_cast<char*>(nullptr));
         _exit(127);
     }
     int status = 0;

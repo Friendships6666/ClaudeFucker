@@ -63,14 +63,16 @@ profiles=$(dirname "$(realpath "$0")")/profiles
 virt-xml-validate generic.xml domain
 for fixture in offline online alternate; do
     [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == 'Dell Inc.' ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="version"])') == 1.0 ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="version"])') == A25 ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="date"])') == '10/24/2018' ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="product"])') == 'OptiPlex 9020' ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="version"])') == 1.0 ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="version"])') == 01 ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/baseBoard/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/chassis/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
 done
 [[ $(get generic 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == Generic ]]
+[[ $(get generic 'string(/domain/sysinfo/bios/entry[@name="version"])') == A01 ]]
 [[ $(get generic 'string(/domain/sysinfo/system/entry[@name="product"])') == 'Development System' ]]
 "$cli" xml --disk 'disk&fixture.qcow2' --hardware-profile "$profiles/optiplex-9020.conf" > hardware.xml
 virt-xml-validate hardware.xml domain

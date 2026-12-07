@@ -52,7 +52,15 @@ mac=02
 for ((i=26; i<36; i+=2)); do mac+=:${uuid:i:2}; done
 hex=${uuid//-/}
 ex_serial=${hex:8:16}
-printf 'instance-id: %s\nlocal-hostname: debian\ndsmode: local\n' "$uuid" > "$work/meta-data"
+hostname=debian-${hex:0:4}
+octet3=$(( 1 + 16#${hex:0:2} % 250 ))
+host=$(( 10 + 16#${hex:2:2} % 230 ))
+ipv4_gw=192.168.$octet3.1
+ipv4_guest=192.168.$octet3.$host
+ipv6_prefix=fd${hex:4:2}:${hex:6:4}:${hex:10:4}
+ipv6_gw=${ipv6_prefix}::1
+ipv6_guest=${ipv6_prefix}::1${hex:14:3}
+printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname" > "$work/meta-data"
 {
   printf '%s\n' '#cloud-config' 'timezone: Etc/UTC' 'locale: en_US.UTF-8' 'disable_root: true' 'ssh_pwauth: false' 'users:' \
     '  - name: dev' '    groups: [video, render]' '    sudo: false' '    shell: /bin/bash' \
@@ -81,8 +89,8 @@ printf 'instance-id: %s\nlocal-hostname: debian\ndsmode: local\n' "$uuid" > "$wo
 unset dev_hash admin_hash
 if $online; then
   printf '%s\n' 'version: 2' 'ethernets:' '  eth0:' '    match:' "      macaddress: '$mac'" \
-    '    set-name: eth0' '    mtu: 1280' '    addresses: [172.30.242.2/30, "fdc1:12::2/64"]' '    routes:' \
-    '      - to: 0.0.0.0/0' '        via: 172.30.242.1' '      - to: "::/0"' '        via: "fdc1:12::1"' \
+    '    set-name: eth0' '    mtu: 1280' "    addresses: [$ipv4_guest/24, \"$ipv6_guest/64\"]" '    routes:' \
+    '      - to: 0.0.0.0/0' "        via: $ipv4_gw" '      - to: "::/0"' "        via: \"$ipv6_gw\"" \
     '    nameservers:' '      addresses: [1.1.1.1, "2606:4700:4700::1111"]' '    dhcp4: false' \
     '    dhcp6: false' '    accept-ra: false' > "$work/network-config"
 else

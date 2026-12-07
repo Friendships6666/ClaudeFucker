@@ -9,8 +9,10 @@ peer=cf12peer
 lan=cf12lan
 wgdev=cf12exit
 state=/run/claudefucker-net
-ipv4_guest=172.30.242.2
-ipv6_guest=fdc1:12::2
+ipv4_guest=
+ipv4_gw=
+ipv6_guest=
+ipv6_gw=
 fail() { echo "network: $*" >&2; exit 1; }
 exec 9>/run/claudefucker-net.lock
 flock -x 9
@@ -84,7 +86,7 @@ cleanup() {
   ip netns del "$ns" 2>/dev/null || :
   ip link del dev "$wgdev" 2>/dev/null || :
   nft delete table bridge claudefucker 2>/dev/null || :
-  rm -f -- "$state"/{host.nft,namespace.nft,peer.conf,web.port,mac,managed}
+  rm -f -- "$state"/{host.nft,namespace.nft,peer.conf,web.port,mac,ipv4.guest,managed}
   rmdir -- "$state" 2>/dev/null || :
 }
 peer_policy() {
@@ -123,8 +125,10 @@ assert_unused() {
 }
 managed=false
 if [[ ${1:-} == ensure ]]; then
-  [[ $# == 3 && $2 == /* && $3 =~ ^02(:[0-9a-f]{2}){5}$ ]] || fail 'invalid automatic network arguments'
-  dir=$2 mac=$3
+  [[ $# == 7 && $2 == /* && $3 =~ ^02(:[0-9a-f]{2}){5}$ ]] || fail 'invalid automatic network arguments'
+  dir=$2 mac=$3 ipv4_guest=$4 ipv4_gw=$5 ipv6_guest=$6 ipv6_gw=$7
+  [[ $ipv4_guest =~ ^192\.168\.[0-9]{1,3}\.[0-9]{1,3}$ && $ipv4_gw =~ ^192\.168\.[0-9]{1,3}\.1$ ]] || fail 'invalid guest IPv4'
+  [[ $ipv6_guest =~ ^fd[0-9a-f]{2}:[0-9a-f]{4}:[0-9a-f]{4}::1[0-9a-f]{3}$ && $ipv6_gw =~ ^fd[0-9a-f]{2}:[0-9a-f]{4}:[0-9a-f]{4}::1$ ]] || fail 'invalid guest IPv6'
   [[ ! -L $dir && -d $dir && $(stat -c '%u:%a' -- "$dir") == 0:700 ]] ||
     fail "configure a root-owned mode 700 directory at $dir (see README), or launch with --offline"
   private_file "$dir/exit.conf" && private_file "$dir/exit.params" ||
@@ -136,7 +140,7 @@ if [[ ${1:-} == ensure ]]; then
   # Compare configurations without copying the private key into runtime state.
   config_digest=$(sha256sum < "$dir/exit.conf")
   settings_digest=$(sha256sum < "$dir/exit.params")
-  marker="$dir $config_digest $settings_digest"
+  marker="$dir $config_digest $settings_digest $ipv4_guest $ipv6_guest"
   if [[ -d $state ]]; then
     [[ -f $state/managed ]] || fail 'manual exit exists; stop the VM and remove it with network.sh down'
     if [[ $(< "$state/managed") == "$marker" && $(< "$state/mac") == "$mac" ]]; then
@@ -164,6 +168,14 @@ case ${1:-} in
       [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] || fail 'invalid instance UUIDv4'
       mac=02
       for ((i=26; i<36; i+=2)); do mac+=:${uuid:i:2}; done
+      hex=${uuid//-/}
+      octet3=$(( 1 + 16#${hex:0:2} % 250 ))
+      host=$(( 10 + 16#${hex:2:2} % 230 ))
+      ipv4_gw=192.168.$octet3.1
+      ipv4_guest=192.168.$octet3.$host
+      ipv6_prefix=fd${hex:4:2}:${hex:6:4}:${hex:10:4}
+      ipv6_gw=${ipv6_prefix}::1
+      ipv6_guest=${ipv6_prefix}::1${hex:14:3}
     fi
     [[ ! -e $state ]] && ! ns_exists && ! link_exists "$br" && ! link_exists "$peer" && ! link_exists "$wgdev" && ! link_exists cf12vm && ! nft list table bridge claudefucker >/dev/null 2>&1 || fail 'resources already exist; refusing to replace them'
     mkdir -m 0700 "$state"
@@ -185,8 +197,8 @@ case ${1:-} in
     ip -n "$ns" link set "$lan" mtu 1280
     ip -n "$ns" -4 addr add "$3" dev "$wgdev"
     ip -n "$ns" -6 addr add "$4" dev "$wgdev" nodad
-    ip -n "$ns" addr add 172.30.242.1/30 dev "$lan"
-    ip -n "$ns" addr add fdc1:12::1/64 dev "$lan" nodad
+    ip -n "$ns" addr add "$ipv4_gw/24" dev "$lan"
+    ip -n "$ns" addr add "$ipv6_gw/64" dev "$lan" nodad
     ip -n "$ns" link set lo up
     ip -n "$ns" link set "$lan" up
     ip -n "$ns" link set "$wgdev" up
@@ -198,6 +210,7 @@ case ${1:-} in
     gw nft -s list table inet claudefucker > "$state/namespace.nft"
     printf '%s\n' "$web_port" > "$state/web.port"
     printf '%s\n' "$mac" > "$state/mac"
+    printf '%s\n' "$ipv4_guest" > "$state/ipv4.guest"
     verify "$mac"
     if $managed; then printf '%s\n' "$marker" > "$state/managed"; fi
     trap - EXIT
@@ -206,6 +219,7 @@ case ${1:-} in
   web)
     [[ $# == 2 && $2 == /* && ! -e $2 && ! -L $2 && $2 != *,* ]] || fail 'usage: network.sh web /absolute/new/private.sock'
     verify
+    ipv4_guest=$(<"$state/ipv4.guest")
     web_port=$(<"$state/web.port")
     [[ $web_port =~ ^[1-9][0-9]{0,4}$ ]] && (( web_port <= 65535 )) || fail 'invalid web port state'
     exec 9>&-

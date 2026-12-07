@@ -49,7 +49,7 @@ def run(mode, password_file, admin_file=None):
         send(account)
         expect(b'Password:')
         send(secret)
-        expect(account + b'@debian:')
+        expect(account + b'@debian')
 
     def logout():
         send(b'exit')
@@ -93,20 +93,20 @@ def run(mode, password_file, admin_file=None):
             send(b'sudo -kS /bin/bash')
             expect(b'[sudo] password')
             send(admin)
-            expect(b'root@debian:')
+            expect(b'root@debian')
             check('separate administrator and locked root password', "test \"$(id -u)\" = 0 && passwd -S root | grep -q '^root L '")
             v4 = "timeout 4 bash -c ': >/dev/tcp/203.0.113.9/18081'"
             v6 = "timeout 4 bash -c ': >/dev/tcp/2001:db8:cf::9/18081'"
             check('one NIC, no Wi-Fi', "test \"$(ls /sys/class/net | xargs)\" = 'eth0 lo' && test -z \"$(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -print 2>/dev/null)\"")
             check('IPv4 and IPv6 through tunnel', v4 + ' && ' + v6)
             check('private IPv4 and IPv6 blocked', "! timeout 2 bash -c ': >/dev/tcp/192.168.55.1/18081' && ! timeout 2 bash -c ': >/dev/tcp/fd42::1/18081'")
-            check('guest Web service', 'systemd-run --quiet --unit=cf-smoke-web /usr/bin/python3 -m http.server 18080 --bind 172.30.242.2')
+            check('guest Web service', 'guest_ip=$(ip -4 -o addr show dev eth0 | awk \'{split($4,a,"/"); print a[1]}\' | head -n1) && systemd-run --quiet --unit=cf-smoke-web /usr/bin/python3 -m http.server 18080 --bind "$guest_ip"')
             gate('web')
-            check('spoofed MAC blocked in both families', 'mac=$(cat /sys/class/net/cf0/address) && ip link set cf0 address 02:00:00:00:00:99 && ! ' + v4 + ' && ! ' + v6 + ' && ip link set cf0 address "$mac" && ' + v4 + ' && ' + v6)
+            check('spoofed MAC blocked in both families', 'mac=$(cat /sys/class/net/eth0/address) && ip link set eth0 address 02:00:00:00:00:99 && ! ' + v4 + ' && ! ' + v6 + ' && ip link set eth0 address "$mac" && ' + v4 + ' && ' + v6)
             gate('down')
             check('no IPv4 or IPv6 fallback after tunnel shutdown', '! ' + v4 + ' && ! ' + v6)
             logout()
-            expect(b'vmadmin@bookworm:')
+            expect(b'vmadmin@debian')
         else:
             raise ValueError(mode)
         logout()
