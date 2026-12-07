@@ -63,7 +63,7 @@ mcopy -i images/local/exchange.raw ::output.txt ./output.txt
 
 ## 单一网络出口（WireGuard）
 
-默认以联网模式启动（客体固定使用唯一 virtio 网卡 `cf0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
+默认以联网模式启动（客体固定使用唯一 virtio 网卡 `eth0`）。首次联网前需安装 `nftables`、`wireguard-tools`、`iproute2`、`jq`（如需暴露客体 Web 服务另需 `socat`），并配置宿主机 WireGuard 出口：
 
 ```sh
 sudo install -d -o root -g root -m 0700 /etc/claudefucker

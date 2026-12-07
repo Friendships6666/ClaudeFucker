@@ -62,9 +62,9 @@ struct VersionLock {
 struct Config {
     fs::path disk, seed, exchange, identity, hardware;
     fs::path wg_dir = "/etc/claudefucker";
-    std::string uuid, mac, serial;
+    std::string uuid, mac, serial, board_serial, chassis_serial, disk_serial, exchange_serial;
     std::string cpu_model = "qemu64";
-    std::string manufacturer = "Generic", product = "Development System";
+    std::string manufacturer = "Dell Inc.", product = "OptiPlex 9020";
     unsigned memory = 4096, cpus = 4;
     bool online = true;
     std::set<std::string> pci;
@@ -145,7 +145,13 @@ Config parse(int argc, char** argv) {
     require(std::regex_match(c.uuid, uuid) && !std::getline(identity, extra), "invalid instance identity (expected one UUIDv4)");
     c.mac = "02";
     for (std::size_t i = 26; i < 36; i += 2) c.mac += ":" + c.uuid.substr(i, 2);
-    for (const char ch : c.uuid.substr(0, 22)) if (ch != '-') c.serial += ch;
+    std::string hex;
+    for (const char ch : c.uuid) if (ch != '-') hex += ch;
+    c.serial = hex.substr(0, 12);
+    c.board_serial = hex.substr(12, 12);
+    c.chassis_serial = hex.substr(20, 12);
+    c.disk_serial = hex.substr(4, 16);
+    c.exchange_serial = hex.substr(8, 16);
     if (!seen.contains("--hardware-profile")) {
         const auto local = c.disk.parent_path() / "hardware.conf";
         if (fs::exists(local) || fs::is_symlink(local)) c.hardware = local;
@@ -223,11 +229,11 @@ std::string xml(const Config& c) {
     entry(board, "manufacturer", c.manufacturer);
     entry(board, "product", c.product);
     entry(board, "version", "1.0");
-    entry(board, "serial", "B" + c.serial);
+    entry(board, "serial", c.board_serial);
     auto chassis = elem(info, "chassis");
     entry(chassis, "manufacturer", c.manufacturer);
     entry(chassis, "version", "1.0");
-    entry(chassis, "serial", "C" + c.serial);
+    entry(chassis, "serial", c.chassis_serial);
     attr(elem(root, "memory", std::to_string(c.memory)), "unit", "MiB");
     elem(root, "vcpu", std::to_string(c.cpus));
     auto os = elem(root, "os");
@@ -269,7 +275,7 @@ std::string xml(const Config& c) {
         attr(target, "dev", cd ? "sda" : exchange ? "vdb" : "vda");
         attr(target, "bus", cd ? "sata" : "virtio");
         if (cd) elem(d, "readonly");
-        else elem(d, "serial", (exchange ? "E" : "S") + c.serial);
+        else elem(d, "serial", exchange ? c.exchange_serial : c.disk_serial);
     };
     disk(c.disk, false);
     if (!c.exchange.empty()) disk(c.exchange, false, true);

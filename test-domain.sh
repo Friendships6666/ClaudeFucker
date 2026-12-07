@@ -31,7 +31,11 @@ for fixture in offline online alternate; do check_kvm_policy "$fixture"; done
 [[ $(get offline 'string(/domain/devices/disk[target/@dev="vda"]/source/@file)') == "$PWD/disk&fixture.qcow2" ]]
 [[ $(get offline 'count(/domain/devices/disk)') == 3 ]]
 [[ $(get offline 'string(/domain/devices/disk[target/@dev="vdb"]/driver/@type)') == raw ]]
-[[ $(get offline 'string(/domain/devices/disk[target/@dev="vdb"]/serial)') == E73fde72936854cc2b45 ]]
+[[ $(get offline 'string(/domain/devices/disk[target/@dev="vdb"]/serial)') == 36854cc2b45efe9d ]]
+[[ $(get offline 'string(/domain/devices/disk[target/@dev="vda"]/serial)') == e72936854cc2b45e ]]
+[[ $(get offline 'string(/domain/sysinfo/system/entry[@name="serial"])') == 73fde7293685 ]]
+[[ $(get offline 'string(/domain/sysinfo/baseBoard/entry[@name="serial"])') == 4cc2b45efe9d ]]
+[[ $(get offline 'string(/domain/sysinfo/chassis/entry[@name="serial"])') == fe9d5ee20cc0 ]]
 [[ $(get offline 'count(/domain/devices/disk[@device="cdrom"]/readonly)') == 1 ]]
 [[ $(get offline 'string(/domain/cpu/topology/@sockets)') == 1 ]]
 [[ $(get offline 'string(/domain/cpu/topology/@cores)') == 12 ]]
@@ -57,15 +61,17 @@ for fixture in offline online alternate; do check_kvm_policy "$fixture"; done
 profiles=$(dirname "$(realpath "$0")")/profiles
 "$cli" xml --disk 'disk&fixture.qcow2' --hardware-profile "$profiles/generic.conf" > generic.xml
 virt-xml-validate generic.xml domain
-for fixture in offline online alternate generic; do
-    [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == Generic ]]
+for fixture in offline online alternate; do
+    [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == 'Dell Inc.' ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/bios/entry[@name="version"])') == 1.0 ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="manufacturer"])') == Generic ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="product"])') == 'Development System' ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="product"])') == 'OptiPlex 9020' ]]
     [[ $(get "$fixture" 'string(/domain/sysinfo/system/entry[@name="version"])') == 1.0 ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/baseBoard/entry[@name="manufacturer"])') == Generic ]]
-    [[ $(get "$fixture" 'string(/domain/sysinfo/chassis/entry[@name="manufacturer"])') == Generic ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/baseBoard/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
+    [[ $(get "$fixture" 'string(/domain/sysinfo/chassis/entry[@name="manufacturer"])') == 'Dell Inc.' ]]
 done
+[[ $(get generic 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == Generic ]]
+[[ $(get generic 'string(/domain/sysinfo/system/entry[@name="product"])') == 'Development System' ]]
 "$cli" xml --disk 'disk&fixture.qcow2' --hardware-profile "$profiles/optiplex-9020.conf" > hardware.xml
 virt-xml-validate hardware.xml domain
 [[ $(get hardware 'string(/domain/sysinfo/bios/entry[@name="vendor"])') == 'Dell Inc.' ]]

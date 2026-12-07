@@ -49,7 +49,7 @@ def run(mode, password_file, admin_file=None):
         send(account)
         expect(b'Password:')
         send(secret)
-        expect(account + b'@bookworm:')
+        expect(account + b'@debian:')
 
     def logout():
         send(b'exit')
@@ -66,9 +66,9 @@ def run(mode, password_file, admin_file=None):
         if os.environ.get('CF_SMOKE_HARDWARE') == 'optiplex':
             check('configured hardware metadata', 'test "$(cat /sys/class/dmi/id/sys_vendor)" = "Dell Inc." && test "$(cat /sys/class/dmi/id/product_name)" = "OptiPlex 9020" && grep -qw avx2 /proc/cpuinfo')
         else:
-            check('generic system metadata',
-                  'test "$(cat /sys/class/dmi/id/sys_vendor)" = Generic && '
-                  'test "$(cat /sys/class/dmi/id/product_name)" = "Development System"')
+            check('default hardware metadata',
+                  'test "$(cat /sys/class/dmi/id/sys_vendor)" = "Dell Inc." && '
+                  'test "$(cat /sys/class/dmi/id/product_name)" = "OptiPlex 9020"')
         clocksource = '/sys/devices/system/clocksource/clocksource0/available_clocksource'
         check('hypervisor flag and kvm-clock absent',
               'grep -qw hypervisor /proc/cpuinfo; test "$?" = 1 && '
@@ -93,11 +93,11 @@ def run(mode, password_file, admin_file=None):
             send(b'sudo -kS /bin/bash')
             expect(b'[sudo] password')
             send(admin)
-            expect(b'root@bookworm:')
+            expect(b'root@debian:')
             check('separate administrator and locked root password', "test \"$(id -u)\" = 0 && passwd -S root | grep -q '^root L '")
             v4 = "timeout 4 bash -c ': >/dev/tcp/203.0.113.9/18081'"
             v6 = "timeout 4 bash -c ': >/dev/tcp/2001:db8:cf::9/18081'"
-            check('one NIC, no Wi-Fi', "test \"$(ls /sys/class/net | xargs)\" = 'cf0 lo' && test -z \"$(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -print 2>/dev/null)\"")
+            check('one NIC, no Wi-Fi', "test \"$(ls /sys/class/net | xargs)\" = 'eth0 lo' && test -z \"$(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -print 2>/dev/null)\"")
             check('IPv4 and IPv6 through tunnel', v4 + ' && ' + v6)
             check('private IPv4 and IPv6 blocked', "! timeout 2 bash -c ': >/dev/tcp/192.168.55.1/18081' && ! timeout 2 bash -c ': >/dev/tcp/fd42::1/18081'")
             check('guest Web service', 'systemd-run --quiet --unit=cf-smoke-web /usr/bin/python3 -m http.server 18080 --bind 172.30.242.2')

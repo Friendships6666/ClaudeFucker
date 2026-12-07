@@ -45,14 +45,14 @@ trap 'rm -rf -- "$work"' EXIT
 qemu-img convert -f qcow2 -O qcow2 "$base" debian.qcow2
 qemu-img resize -f qcow2 debian.qcow2 32G
 truncate -s 1G exchange.raw
-mkfs.fat -F 32 -n CFEXCHANGE exchange.raw >/dev/null
+mkfs.fat -F 32 -n DATA exchange.raw >/dev/null
 uuid=$(< /proc/sys/kernel/random/uuid)
 printf '%s\n' "$uuid" > identity.uuid
 mac=02
 for ((i=26; i<36; i+=2)); do mac+=:${uuid:i:2}; done
-serial=${uuid:0:22}
-serial=${serial//-/}
-printf 'instance-id: %s\nlocal-hostname: bookworm\ndsmode: local\n' "$uuid" > "$work/meta-data"
+hex=${uuid//-/}
+ex_serial=${hex:8:16}
+printf 'instance-id: %s\nlocal-hostname: debian\ndsmode: local\n' "$uuid" > "$work/meta-data"
 {
   printf '%s\n' '#cloud-config' 'timezone: Etc/UTC' 'locale: en_US.UTF-8' 'disable_root: true' 'ssh_pwauth: false' 'users:' \
     '  - name: dev' '    groups: [video, render]' '    sudo: false' '    shell: /bin/bash' \
@@ -75,13 +75,13 @@ printf 'instance-id: %s\nlocal-hostname: bookworm\ndsmode: local\n' "$uuid" > "$
     "    printf 'LANG=en_US.UTF-8\\nLC_ALL=en_US.UTF-8\\nTZ=UTC\\n' >> /etc/environment" \
     '  - |' \
     '    install -d -m 0755 /exchange' \
-    "    printf '/dev/disk/by-id/virtio-E$serial /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
-    "    if [ -b /dev/disk/by-id/virtio-E$serial ]; then mount /exchange; fi"
+    "    printf '/dev/disk/by-id/virtio-$ex_serial /exchange vfat rw,nosuid,nodev,noexec,nofail,x-systemd.device-timeout=2s,uid=%s,gid=%s,umask=077 0 0\\n' \"\$(id -u dev)\" \"\$(id -g dev)\" >> /etc/fstab" \
+    "    if [ -b /dev/disk/by-id/virtio-$ex_serial ]; then mount /exchange; fi"
 } > "$work/user-data"
 unset dev_hash admin_hash
 if $online; then
-  printf '%s\n' 'version: 2' 'ethernets:' '  cf0:' '    match:' "      macaddress: '$mac'" \
-    '    set-name: cf0' '    mtu: 1280' '    addresses: [172.30.242.2/30, "fdc1:12::2/64"]' '    routes:' \
+  printf '%s\n' 'version: 2' 'ethernets:' '  eth0:' '    match:' "      macaddress: '$mac'" \
+    '    set-name: eth0' '    mtu: 1280' '    addresses: [172.30.242.2/30, "fdc1:12::2/64"]' '    routes:' \
     '      - to: 0.0.0.0/0' '        via: 172.30.242.1' '      - to: "::/0"' '        via: "fdc1:12::1"' \
     '    nameservers:' '      addresses: [1.1.1.1, "2606:4700:4700::1111"]' '    dhcp4: false' \
     '    dhcp6: false' '    accept-ra: false' > "$work/network-config"
