@@ -16,6 +16,7 @@ ipv4_guest=
 ipv4_gw=
 ipv6_guest=
 ipv6_gw=
+ipv6_ok=false
 
 fail() { echo "network: $*" >&2; exit 1; }
 exec 9>/run/claudefucker-net.lock
@@ -44,6 +45,15 @@ NFT
 }
 
 inet_rules() {
+  local v6_forward_rules v6_nat_rule
+  if $ipv6_ok; then
+    v6_forward_rules="        iifname \"$br\" oifname \"$exit_iface\" meta l4proto { tcp, udp } ip6 saddr $ipv6_guest ip6 daddr 2000::/3 ip6 daddr != @forbidden6 ct state { new, established, related } accept
+        iifname \"$exit_iface\" oifname \"$br\" ip6 daddr $ipv6_guest ct state { established, related } accept"
+    v6_nat_rule="        oifname \"$exit_iface\" ip6 saddr $ipv6_guest masquerade"
+  else
+    v6_forward_rules="        iifname \"$br\" meta nfproto ipv6 reject with icmpv6 type no-route"
+    v6_nat_rule=""
+  fi
   nft -f - <<NFT
 table inet claudefucker {
     set forbidden4 {
@@ -63,16 +73,15 @@ table inet claudefucker {
     chain forward {
         type filter hook forward priority -10; policy accept;
         iifname "$br" oifname "$exit_iface" meta l4proto { tcp, udp } ip saddr $ipv4_guest ip daddr != @forbidden4 ct state { new, established, related } accept
-        iifname "$br" oifname "$exit_iface" meta l4proto { tcp, udp } ip6 saddr $ipv6_guest ip6 daddr 2000::/3 ip6 daddr != @forbidden6 ct state { new, established, related } accept
         iifname "$exit_iface" oifname "$br" ip daddr $ipv4_guest ct state { established, related } accept
-        iifname "$exit_iface" oifname "$br" ip6 daddr $ipv6_guest ct state { established, related } accept
+$v6_forward_rules
         iifname "$br" drop
         oifname "$br" drop
     }
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
         oifname "$exit_iface" ip saddr $ipv4_guest masquerade
-        oifname "$exit_iface" ip6 saddr $ipv6_guest masquerade
+$v6_nat_rule
     }
 }
 NFT
@@ -189,9 +198,24 @@ case ${1:-} in
     ip -4 rule add iif "$br" lookup "$table_id" pref "$pref_lookup"
     ip -4 rule add iif "$br" blackhole pref "$pref_blackhole"
 
-    ip -6 route replace default dev "$exit_iface" table "$table_id" 2>/dev/null || :
-    ip -6 rule add iif "$br" lookup "$table_id" pref "$pref_lookup"
-    ip -6 rule add iif "$br" blackhole pref "$pref_blackhole"
+    # Probe end-to-end IPv6 on the bound exit interface across two independent
+    # global anycast endpoints (no DNS dependency). Many TUN/VPN/ISP exits have
+    # local IPv6 routes but drop or EOF IPv6 upstream, breaking Happy Eyeballs
+    # in guest browsers (ERR_CONNECTION_CLOSED).
+    probe_ipv6() {
+      command -v curl >/dev/null 2>&1 || return 1
+      curl -6 -fsS --interface "$exit_iface" --max-time 2 https://[2606:4700:4700::1111]/ -o /dev/null 2>/dev/null ||
+        curl -6 -fsS --interface "$exit_iface" --max-time 2 https://[2001:4860:4860::8888]/ -o /dev/null 2>/dev/null
+    }
+    if probe_ipv6; then
+      ipv6_ok=true
+      ip -6 route replace default dev "$exit_iface" table "$table_id" 2>/dev/null || :
+      ip -6 rule add iif "$br" lookup "$table_id" pref "$pref_lookup"
+      ip -6 rule add iif "$br" blackhole pref "$pref_blackhole"
+    else
+      ipv6_ok=false
+      ip -6 rule add iif "$br" unreachable pref "$pref_blackhole"
+    fi
 
     bridge_rules
     inet_rules
