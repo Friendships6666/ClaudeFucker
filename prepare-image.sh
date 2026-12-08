@@ -99,7 +99,7 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
   if $browser; then
     printf '%s\n' \
       '  - [apt-get, update]' \
-      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xvfb, x11vnc, openbox, curl, gnupg, ca-certificates, build-essential, clang, lld, cmake, ninja-build, meson, pkg-config, gdb, git, ripgrep, fd-find, jq, vim, tree, htop, unzip, zip, xz-utils, rsync, wget, openssh-client, python3, python3-pip, python3-venv, python3-dev, sqlite3, libsqlite3-dev, libssl-dev, zlib1g-dev]' \
+      '  - [env, DEBIAN_FRONTEND=noninteractive, apt-get, install, -y, --no-install-recommends, xserver-xorg-core, xserver-xorg-legacy, xserver-xorg-input-libinput, xserver-xorg-video-fbdev, xserver-xorg-video-vesa, xinit, x11-xserver-utils, openbox, curl, gnupg, ca-certificates, build-essential, clang, lld, cmake, ninja-build, meson, pkg-config, gdb, git, ripgrep, fd-find, jq, vim, tree, htop, unzip, zip, xz-utils, rsync, wget, openssh-client, python3, python3-pip, python3-venv, python3-dev, sqlite3, libsqlite3-dev, libssl-dev, zlib1g-dev]' \
       '  - |' \
       '    node_tar=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk "/linux-x64\\.tar\\.xz$/{print \$2; exit}")' \
       '    curl -fsSL "https://nodejs.org/dist/latest-v24.x/$node_tar" | tar -xJ -C /usr/local --strip-components=1' \
@@ -117,19 +117,23 @@ printf 'instance-id: %s\nlocal-hostname: %s\ndsmode: local\n' "$uuid" "$hostname
       '    apt-get update' \
       '    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends google-chrome-stable' \
       '  - |' \
+      '    install -d -m 0755 /etc/X11' \
+      "    printf 'allowed_users=anybody\\nneeds_root_rights=yes\\n' > /etc/X11/Xwrapper.config" \
       "    cat <<'EOF' > /usr/local/bin/start-display" \
       '    #!/usr/bin/bash' \
       '    set -euo pipefail' \
       '    url=${1:-about:blank}' \
-      "    ip=\$(ip -4 -o addr show dev eth0 | awk '{split(\$4,a,\"/\"); print a[1]}' | head -n1)" \
-      '    pkill -9 -u "$(id -u)" -x Xvfb || true' \
-      '    pkill -9 -u "$(id -u)" -x x11vnc || true' \
-      '    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &' \
-      '    sleep 1' \
-      '    export DISPLAY=:99' \
+      '    pkill -9 -u "$(id -u)" -x xinit || true' \
+      '    pkill -9 -u "$(id -u)" -x Xorg || true' \
+      '    pkill -9 -u "$(id -u)" -x openbox || true' \
+      "    cat <<'XINIT' > /tmp/.cf-xinitrc" \
+      '    #!/usr/bin/bash' \
+      '    xrandr --output Virtual-1 --mode 1280x800 2>/dev/null || xrandr -s 1280x800 2>/dev/null || true' \
       '    openbox >/tmp/openbox.log 2>&1 &' \
-      '    google-chrome --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "$url" >/tmp/chrome.log 2>&1 &' \
-      '    exec x11vnc -display :99 -listen "$ip" -rfbport 5900 -forever -shared -noshm -nopw -noprimary -quiet' \
+      '    exec google-chrome --no-first-run --no-default-browser-check --disable-gpu --window-size=1280,800 "${CF_START_URL:-about:blank}" >/tmp/chrome.log 2>&1' \
+      '    XINIT' \
+      '    chmod 0700 /tmp/.cf-xinitrc' \
+      '    exec env CF_START_URL="$url" xinit /tmp/.cf-xinitrc -- :0 vt7 -nolisten tcp >/tmp/xorg.log 2>&1' \
       '    EOF' \
       '    chmod 0755 /usr/local/bin/start-display'
   fi

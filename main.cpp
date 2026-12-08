@@ -2,7 +2,9 @@
 #include <libvirt/virterror.h>
 #include <libxml/tree.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,6 +28,8 @@ namespace {
 constexpr auto name = "claudefucker";
 constexpr auto uri = "qemu:///system";
 constexpr auto devices = "/sys/bus/pci/devices";
+constexpr auto vnc_dir = "/run/claudefucker-vnc";
+constexpr auto vnc_sock = "/run/claudefucker-vnc/vnc.sock";
 
 void require(bool condition, std::string message) {
     if (!condition) throw std::runtime_error(std::move(message));
@@ -304,7 +308,20 @@ std::string xml(const Config& c) {
     auto console = elem(dev, "console");
     attr(console, "type", "pty");
     attr(elem(console, "target"), "type", "serial");
-    attr(elem(elem(dev, "video"), "model"), "type", "none");
+    auto graphics = elem(dev, "graphics");
+    attr(graphics, "type", "vnc");
+    attr(graphics, "socket", vnc_sock);
+    auto video_model = elem(elem(dev, "video"), "model");
+    attr(video_model, "type", "vga");
+    attr(video_model, "vram", "65536");
+    attr(video_model, "heads", "1");
+    attr(video_model, "primary", "yes");
+    auto tablet = elem(dev, "input");
+    attr(tablet, "type", "tablet");
+    attr(tablet, "bus", "usb");
+    auto keyboard = elem(dev, "input");
+    attr(keyboard, "type", "keyboard");
+    attr(keyboard, "bus", "usb");
     attr(elem(dev, "memballoon"), "model", "none");
     attr(elem(dev, "controller"), "type", "usb");
     auto usb = xmlLastElementChild(dev);
@@ -350,6 +367,8 @@ std::string xml(const Config& c) {
         };
         qarg("-global");
         qarg("Haswell-noTSX-x86_64-cpu.model-id=Intel(R) Core(TM) i5-4570 CPU @ 3.20GHz");
+        qarg("-global");
+        qarg("Haswell-noTSX-x86_64-cpu.legacy-cache=off");
     }
     xmlChar* bytes = nullptr;
     int size = 0;
@@ -357,6 +376,19 @@ std::string xml(const Config& c) {
     std::unique_ptr<xmlChar, decltype(xmlFree)> rendered(bytes, xmlFree);
     require(bytes && size > 0, "cannot serialize XML");
     return {reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(size)};
+}
+void prepare_vnc_dir() {
+    std::error_code ec;
+    fs::create_directories(vnc_dir, ec);
+    require(!ec, "cannot create VNC socket directory");
+    fs::remove(vnc_sock, ec);
+    require(chmod(vnc_dir, 0700) == 0, "cannot set permissions on VNC socket directory");
+    for (const char* user : {"libvirt-qemu", "qemu"}) {
+        if (auto* pw = getpwnam(user)) {
+            require(chown(vnc_dir, pw->pw_uid, pw->pw_gid) == 0, "cannot chown VNC socket directory");
+            break;
+        }
+    }
 }
 void network_ensure(const Config& c) {
     const pid_t child = fork();
@@ -443,6 +475,7 @@ int main(int argc, char** argv) try {
         virt_check(virGetLastError() && virGetLastError()->code == VIR_ERR_NO_DOMAIN,
                    "check existing VM before network setup");
         if (c.online) network_ensure(c);
+        prepare_vnc_dir();
         const auto spec = xml(c);
         Domain domain(virDomainCreateXML(connection.get(), spec.c_str(), VIR_DOMAIN_START_VALIDATE), virDomainFree);
         virt_check(bool(domain), "start VM");
@@ -458,22 +491,67 @@ int main(int argc, char** argv) try {
     if (cmd == "stop") virt_check(virDomainShutdownFlags(dom.get(), VIR_DOMAIN_SHUTDOWN_ACPI_POWER_BTN) == 0, "send ACPI shutdown");
     if (cmd == "destroy") virt_check(virDomainDestroy(dom.get()) == 0, "force stop VM");
     if (cmd == "paste") {
-        require(geteuid() == 0, "paste requires root to reach the isolated display bridge");
-        require(fs::is_directory("/run/claudefucker-net"), "VM is offline");
-        execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "paste", static_cast<char*>(nullptr));
-        throw std::runtime_error("cannot execute paste helper");
+        require(geteuid() == 0, "paste requires root to reach the host VNC socket");
+        std::error_code ec;
+        require(fs::exists(vnc_sock, ec), "VNC socket not found; is the VM running?");
+        static constexpr const char* paste_py =
+            "import socket, struct, sys, time\n"
+            "sock_path = sys.argv[1]\n"
+            "data = sys.stdin.buffer.read(65536).decode('utf-8', errors='ignore')\n"
+            "if not data:\n"
+            "    sys.exit(0)\n"
+            "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+            "s.settimeout(5)\n"
+            "s.connect(sock_path)\n"
+            "with s:\n"
+            "    ver = s.recv(12)\n"
+            "    if not ver.startswith(b'RFB '):\n"
+            "        raise SystemExit('paste: VNC server not ready')\n"
+            "    s.sendall(b'RFB 003.008\\n')\n"
+            "    n_types = s.recv(1)[0]\n"
+            "    types = s.recv(n_types)\n"
+            "    if 1 not in types:\n"
+            "        raise SystemExit('paste: VNC auth unsupported')\n"
+            "    s.sendall(b'\\x01')\n"
+            "    if struct.unpack('!I', s.recv(4))[0] != 0:\n"
+            "        raise SystemExit('paste: VNC auth failed')\n"
+            "    s.sendall(b'\\x01')\n"
+            "    hdr = s.recv(24)\n"
+            "    name_len = struct.unpack('!I', hdr[20:24])[0]\n"
+            "    if name_len:\n"
+            "        s.recv(name_len)\n"
+            "    for ch in data:\n"
+            "        o = ord(ch)\n"
+            "        if ch == '\\r':\n"
+            "            continue\n"
+            "        elif ch == '\\n':\n"
+            "            ks = 0xff0d\n"
+            "        elif ch == '\\t':\n"
+            "            ks = 0xff09\n"
+            "        elif 0x20 <= o <= 0x7e:\n"
+            "            ks = o\n"
+            "        else:\n"
+            "            continue\n"
+            "        s.sendall(struct.pack('!BBHI', 4, 1, 0, ks))\n"
+            "        s.sendall(struct.pack('!BBHI', 4, 0, 0, ks))\n"
+            "        time.sleep(0.008)\n";
+        execl("/usr/bin/python3", "python3", "-c", paste_py, vnc_sock, static_cast<char*>(nullptr));
+        throw std::runtime_error("cannot execute python3 for paste");
     }
     if (cmd == "display") {
-        require(geteuid() == 0, "display requires root to bridge the isolated network namespace");
-        require(fs::is_directory("/run/claudefucker-net"), "VM is offline; start without --offline to use display");
-        require(access("/usr/bin/vncviewer", X_OK) == 0, "vncviewer not found; install tigervnc");
-        constexpr auto sock = "/run/claudefucker-display.sock";
+        require(geteuid() == 0, "display requires root to bridge the private host VNC socket");
         std::error_code ec;
+        require(fs::exists(vnc_sock, ec), "VNC socket not found; start the VM first");
+        require(access("/usr/bin/vncviewer", X_OK) == 0, "vncviewer not found; install tigervnc");
+        require(access("/usr/bin/socat", X_OK) == 0, "socat not found; install socat");
+        constexpr auto sock = "/run/claudefucker-display.sock";
         fs::remove(sock, ec);
+        const std::string listen_arg = std::string("UNIX-LISTEN:") + sock + ",fork,mode=0600";
+        const std::string connect_arg = std::string("UNIX-CONNECT:") + vnc_sock;
         const pid_t bridge = fork();
         require(bridge >= 0, "fork failed");
         if (bridge == 0) {
-            execl("/usr/bin/bash", "bash", "-p", CF_NET_SCRIPT, "display", sock, static_cast<char*>(nullptr));
+            execl("/usr/bin/socat", "socat", listen_arg.c_str(), connect_arg.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
         bool ready = false;
@@ -499,7 +577,7 @@ int main(int argc, char** argv) try {
                 if (setgid(gid) != 0 || setuid(uid) != 0) _exit(126);
             }
             execl("/usr/bin/vncviewer", "vncviewer",
-                  "SendClipboard=0", "SendPrimary=0", "SetPrimary=0", "AcceptClipboard=1",
+                  "SendClipboard=0", "SendPrimary=0", "SetPrimary=0", "AcceptClipboard=0",
                   sock, static_cast<char*>(nullptr));
             _exit(127);
         }
